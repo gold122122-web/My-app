@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101813">
+  <meta name="description" content="Мой 2027 — личная система целей, финансов, фриланса, привычек и развития.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-32.png" sizes="32x32" type="image/png">
+  <link rel="icon" href="icon-48.png" sizes="48x48" type="image/png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <title>Мой 2027 — личная система развития</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <img src="icon-192.png" alt="" class="brand-icon">
+        <div><div class="brand-name">МОЙ 2027</div><div class="brand-caption">личная система развития</div></div>
+      </div>
+      <div class="side-label">РАБОЧЕЕ ПРОСТРАНСТВО</div>
+      <nav class="side-nav" id="sideNav">
+        <button class="nav-link active" data-view="dashboard"><span class="nav-ico">⌂</span><span>Главная</span></button>
+        <button class="nav-link" data-view="goals"><span class="nav-ico">◎</span><span>Мои цели</span><span class="nav-count" id="navGoalsCount">7</span></button>
+        <button class="nav-link" data-view="planner"><span class="nav-ico">▦</span><span>Планировщик</span></button>
+        <button class="nav-link" data-view="freelance"><span class="nav-ico">◫</span><span>Фриланс</span></button>
+        <button class="nav-link" data-view="finance"><span class="nav-ico">₽</span><span>Финансы</span></button>
+        <div class="side-label side-label-spaced">ЛИЧНОЕ РАЗВИТИЕ</div>
+        <button class="nav-link" data-view="growth"><span class="nav-ico">▤</span><span>Книги и гитара</span></button>
+        <button class="nav-link" data-view="sport"><span class="nav-ico">↗</span><span>Спорт</span></button>
+        <button class="nav-link" data-view="music"><span class="nav-ico">♫</span><span>Музыка</span></button>
+        <div class="side-label side-label-spaced">АНАЛИТИКА</div>
+        <button class="nav-link" data-view="reviews"><span class="nav-ico">▥</span><span>Сверки и отчёты</span></button>
+        <button class="nav-link" data-view="settings"><span class="nav-ico">⚙</span><span>Настройки и данные</span></button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="sidebar-year"><span class="pulse-dot"></span><span>Твой год под контролем</span><strong>2027</strong></div>
+        <div class="sidebar-note">Маленькие действия каждый день складываются в большой результат.</div>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="mobile-menu icon-button" id="mobileMenu" aria-label="Открыть меню">☰</button>
+          <div><div class="top-date" id="todayDate">2027</div><div class="top-heading" id="pageHeading">Главная</div></div>
+        </div>
+        <div class="topbar-actions">
+          <span class="save-status" id="saveStatus"><i></i> Сохранено</span>
+          <button class="button button-soft" id="quickAddBtn">＋ <span>Добавить</span></button>
+          <button class="avatar-button" id="profileButton" aria-label="Профиль">Я</button>
+        </div>
+      </header>
+
+      <section class="view active" id="view-dashboard"></section>
+      <section class="view" id="view-goals"></section>
+      <section class="view" id="view-planner"></section>
+      <section class="view" id="view-freelance"></section>
+      <section class="view" id="view-finance"></section>
+      <section class="view" id="view-growth"></section>
+      <section class="view" id="view-sport"></section>
+      <section class="view" id="view-music"></section>
+      <section class="view" id="view-reviews"></section>
+      <section class="view" id="view-settings"></section>
+      <footer class="app-footer">МОЙ 2027 <span>·</span> Твои цели. Твой темп. Твой результат.</footer>
+    </main>
+  </div>
+
+  <nav class="mobile-nav" id="mobileNav">
+    <button class="active" data-view="dashboard"><span>⌂</span><small>Главная</small></button>
+    <button data-view="planner"><span>▦</span><small>План</small></button>
+    <button data-view="finance"><span>₽</span><small>Финансы</small></button>
+    <button data-view="freelance"><span>◫</span><small>Работа</small></button>
+    <button data-view="goals"><span>◎</span><small>Цели</small></button>
+  </nav>
+
+  <div class="modal-layer" id="modalLayer" aria-hidden="true"><div class="modal-card" id="modalCard" role="dialog" aria-modal="true" aria-labelledby="modalTitle"></div></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <input type="file" id="importFile" accept="application/json,.json" hidden>
+  <script src="app.js" defer></script>
+</body>
+</html>
