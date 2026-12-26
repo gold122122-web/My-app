@@ -28,21 +28,18 @@
   const isBetween = (date, start, end) => date >= start && date <= end;
   const safeText = el => (el?.value ?? '').trim();
   const defaultState = () => ({
-    version: 3.4,
+    version: 3.6,
     profile: { country: 'Россия', currency: 'RUB', name: '' },
-    settings: { apartmentPrice: 7000000, carPrice: 300000, downPaymentPercent: 20, mortgageRate: '', mortgageYears: 20, monthlyEssentials: 0, targetSavings: 100000, openingCash: 0, openingSavings: 0, incomeTargets: [...INCOME_TARGETS], firstWeek: '2026-12-28', dailyCapacityMinutes: 150, pomodoroWork: 25, pomodoroBreak: 5 },
+    settings: { apartmentPrice: 7000000, carPrice: 300000, downPaymentPercent: 20, mortgageRate: '', mortgageYears: 20, monthlyEssentials: 0, targetSavings: 100000, openingCash: 0, openingSavings: 0, incomeTargets: [...INCOME_TARGETS], firstWeek: '2026-12-28', dailyCapacityMinutes: 150 },
     funds: { housing: 0, car: 0, emergency: 0, unallocated: 0 },
-    tasks: [], projects: [], clients: [], invoices: [], portfolio: [], budgets: [], transactions: [], books: [], readingLogs: [], guitarSongs: [], guitarSessions: [], workouts: [], tracks: [], reviews: {}, deletedSeedTasks: [], hiddenGoals: [], customGoals: [], habits: [{id:'habit-reading',title:'Чтение',target:25,unit:'страниц',kind:'pages'},{id:'habit-guitar',title:'Гитара',target:25,unit:'минут',kind:'minutes'},{id:'habit-sport',title:'Спорт / движение',target:1,unit:'занятие',kind:'count'},{id:'habit-work',title:'Фокусная работа',target:60,unit:'минут',kind:'minutes'}], habitLogs: [], timeEntries: [],
+    tasks: [], projects: [], clients: [], invoices: [], portfolio: [], budgets: [], transactions: [], books: [], readingLogs: [], guitarSongs: [], guitarSessions: [], workouts: [], tracks: [], reviews: {}, deletedSeedTasks: [], hiddenGoals: [], customGoals: [], timeEntries: [],
     createdAt: new Date().toISOString()
   });
   let state = defaultState();
   let activeView = 'dashboard';
   let activeWeek = dateKey(mondayOf(new Date('2027-01-01T12:00:00')));
   let toastTimer = null;
-  let pendingWorkoutDeleteId = null;
-  let calendarCursor = new Date(2027,0,1);
-  let focusInterval = null;
-  let habitWeek = dateKey(mondayOf(new Date()));
+  let financeChartYear = null;
   try { localStorage.removeItem('my2027_cloud_session_v1'); for (const k of Object.keys(localStorage)) if (k.startsWith('my2027_cloud_baseline_v1_')) localStorage.removeItem(k); } catch {}
 
   function migrateLegacy(data) {
@@ -77,6 +74,17 @@
     }
     return next;
   }
+  function normalizeWorkouts(items) {
+    const used = new Set();
+    return (Array.isArray(items) ? items : []).map(item => {
+      const workout = item && typeof item === 'object' ? {...item} : {};
+      let id = String(workout.id || '').trim();
+      if (!id || used.has(id)) id = `workout-${uid()}`;
+      used.add(id);
+      workout.id = id;
+      return workout;
+    });
+  }
   function loadState() {
     try {
       const raw = localStorage.getItem(STORE_KEY);
@@ -100,22 +108,22 @@
         readingLogs: Array.isArray(data.readingLogs) ? data.readingLogs : [],
         guitarSongs: Array.isArray(data.guitarSongs) ? data.guitarSongs : [],
         guitarSessions: Array.isArray(data.guitarSessions) ? data.guitarSessions : [],
-        workouts: Array.isArray(data.workouts) ? data.workouts : [],
+        workouts: normalizeWorkouts(data.workouts),
         tracks: Array.isArray(data.tracks) ? data.tracks : [],
         reviews: data.reviews && typeof data.reviews === 'object' ? data.reviews : {},
         deletedSeedTasks: Array.isArray(data.deletedSeedTasks) ? data.deletedSeedTasks : [],
         hiddenGoals: Array.isArray(data.hiddenGoals) ? data.hiddenGoals : [],
         clients: Array.isArray(data.clients) ? data.clients : [], invoices: Array.isArray(data.invoices) ? data.invoices : [], portfolio: Array.isArray(data.portfolio) ? data.portfolio : [], budgets: Array.isArray(data.budgets) ? data.budgets : [],
-        customGoals: Array.isArray(data.customGoals) ? data.customGoals : [], habits: Array.isArray(data.habits) ? data.habits : base.habits,
-        habitLogs: Array.isArray(data.habitLogs) ? data.habitLogs : [], timeEntries: Array.isArray(data.timeEntries) ? data.timeEntries : []
+        customGoals: Array.isArray(data.customGoals) ? data.customGoals : [],
+        timeEntries: Array.isArray(data.timeEntries) ? data.timeEntries : []
       };
-      normalizeHabitLogs();
-      delete state.settings.supabaseUrl; delete state.settings.supabaseAnonKey; delete state.coachHistory;
+      delete state.settings.supabaseUrl; delete state.settings.supabaseAnonKey; delete state.settings.activeTimer; delete state.settings.pomodoroWork; delete state.settings.pomodoroBreak; delete state.coachHistory; delete state.habits; delete state.habitLogs;
     } catch (e) { console.warn('Не удалось прочитать локальные данные', e); }
   }
   function saveState() {
     try {
-      delete state.settings.supabaseUrl; delete state.settings.supabaseAnonKey; delete state.coachHistory;
+      state.workouts = normalizeWorkouts(state.workouts);
+      delete state.settings.supabaseUrl; delete state.settings.supabaseAnonKey; delete state.settings.activeTimer; delete state.settings.pomodoroWork; delete state.settings.pomodoroBreak; delete state.coachHistory; delete state.habits; delete state.habitLogs;
       localStorage.setItem(STORE_KEY, JSON.stringify(state));
       const label = $('#saveStatus');
       if (label) { label.innerHTML = '<i></i> Сохранено'; label.title = 'Данные сохранены на этом устройстве'; }
@@ -166,7 +174,7 @@
     return result;
   }
   function downPayment() { return number(state.settings.apartmentPrice)*number(state.settings.downPaymentPercent)/100; }
-  function monthIncome(year,month) { return state.transactions.filter(t=>t.type==='income' && t.date.slice(0,7)===`${year}-${pad(month+1)}`).reduce((s,t)=>s+number(t.amount),0); }
+  function monthIncome(year,month) { return state.transactions.filter(t=>t.type==='income' && String(t.date||'').slice(0,7)===`${year}-${pad(month+1)}`).reduce((s,t)=>s+number(t.amount),0); }
   function totalsForWeek(key) {
     const start=key,end=dateKey(addDays(fromKey(key),6));
     const inRange=fn=>fn.filter(x=>isBetween(x.date,start,end));
@@ -204,7 +212,7 @@
     $$('.view').forEach(el=>el.classList.toggle('active',el.id===`view-${view}`));
     $$('.nav-link').forEach(el=>el.classList.toggle('active',el.dataset.view===view));
     $$('.mobile-nav button').forEach(el=>el.classList.toggle('active',el.dataset.view===view));
-    const title={dashboard:'Главная',goals:'Мои цели',planner:'Планировщик',freelance:'Фриланс',finance:'Финансы',growth:'Книги и гитара',sport:'Спорт',music:'Музыка',reviews:'Сверки и отчёты',habits:'Привычки',calendar:'Календарь',focus:'Режим фокуса',analytics:'Аналитика',settings:'Настройки и данные'}[view]||'Мой 2027';
+    const title={dashboard:'Главная',goals:'Мои цели',planner:'Планировщик',freelance:'Фриланс',finance:'Финансы',growth:'Книги и гитара',sport:'Спорт',music:'Музыка',reviews:'Сверки и отчёты',analytics:'Аналитика',settings:'Настройки и данные'}[view]||'Мой 2027';
     $('#pageHeading').textContent=title;
     $('#sidebar').classList.remove('open');
     renderView(view); window.scrollTo({top:0,behavior:'smooth'});
@@ -293,17 +301,73 @@
     const r=rate/1200; const payment=r===0?principal/months:principal*r/(1-Math.pow(1+r,-months));
     return {payment,principal,overpay:Math.max(0,payment*months-principal),valid:Number.isFinite(payment)};
   }
-  function chartSvg() {
-    const vals=Array.from({length:12},(_,i)=>monthIncome(2027,i)); const max=Math.max(10000,...vals,...state.settings.incomeTargets);
-    const w=540,h=150,padX=18,padY=13,innerW=w-padX*2,innerH=h-padY*2,points=vals.map((v,i)=>`${padX+i*innerW/11},${padY+innerH-(v/max)*innerH}`).join(' ');
-    const bars=vals.map((v,i)=>{const x=padX+i*innerW/12+7,y=padY+innerH-(v/max)*innerH,bh=(v/max)*innerH;return `<rect x="${x}" y="${y}" width="22" height="${Math.max(0,bh)}" rx="4" fill="#80c95d" opacity=".8"/>`}).join('');
-    const targetPoints=state.settings.incomeTargets.map((v,i)=>`${padX+i*innerW/11},${padY+innerH-(number(v)/max)*innerH}`).join(' ');
-    return `<svg class="chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Доходы по месяцам"><defs><linearGradient id="incomeLine" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a4f07b" stop-opacity=".2"/><stop offset="1" stop-color="#a4f07b" stop-opacity="0"/></linearGradient></defs><path d="M ${padX} ${padY+innerH} L ${points.replaceAll(' ',' L ')} L ${padX+innerW} ${padY+innerH} Z" fill="url(#incomeLine)"/>${bars}<polyline points="${targetPoints}" fill="none" stroke="#8bc5ff" stroke-width="2" stroke-dasharray="5 5" opacity=".8"/><polyline points="${points}" fill="none" stroke="#c6f4a8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>${vals.map((v,i)=>`<circle cx="${padX+i*innerW/11}" cy="${padY+innerH-(v/max)*innerH}" r="3" fill="#d5ffb9"/>`).join('')}</svg>`;
+  function financeYears() {
+    const years = new Set([2027, new Date().getFullYear()]);
+    for (const tx of state.transactions) {
+      const year = Number(String(tx.date || '').slice(0, 4));
+      if (Number.isInteger(year) && year >= 1900 && year <= 2200) years.add(year);
+    }
+    return [...years].sort((a, b) => b - a);
+  }
+  function getFinanceChartYear() {
+    const years = financeYears();
+    if (financeChartYear && years.includes(financeChartYear)) return financeChartYear;
+    if (state.transactions.length) {
+      const latest = state.transactions.slice().sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')))[0];
+      const year = Number(String(latest?.date || '').slice(0,4));
+      financeChartYear = years.includes(year) ? year : 2027;
+    } else financeChartYear = 2027;
+    return financeChartYear;
+  }
+  function financeMonthSeries(year) {
+    const data = Array.from({length:12}, () => ({income:0, expense:0, saved:0, withdrawn:0}));
+    for (const tx of state.transactions) {
+      const date = String(tx.date || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number(date.slice(0,4)) !== Number(year)) continue;
+      const month = Number(date.slice(5,7)) - 1;
+      if (month < 0 || month > 11) continue;
+      const amount = Math.max(0, number(tx.amount));
+      if (tx.type === 'income') data[month].income += amount;
+      else if (tx.type === 'expense') data[month].expense += amount;
+      else if (tx.type === 'save') data[month].saved += amount;
+      else if (tx.type === 'withdraw') data[month].withdrawn += amount;
+    }
+    return data;
+  }
+  function chartSvg(year) {
+    const rows = financeMonthSeries(year);
+    const series = [
+      {key:'income', label:'Доходы', color:'#9cde72'},
+      {key:'expense', label:'Расходы', color:'#e58a78'},
+      {key:'saved', label:'Пополнения', color:'#82bdf0'},
+      {key:'withdrawn', label:'Снятия', color:'#c2a1ed'}
+    ];
+    const targets = Number(year) === 2027 ? state.settings.incomeTargets.map(number) : [];
+    const values = rows.flatMap(row => series.map(item => row[item.key]));
+    const max = Math.max(1000, ...values, ...targets);
+    const w=720,h=190,padX=22,padY=16,innerW=w-padX*2,innerH=h-padY*2,groupW=innerW/12;
+    const barW=9,gap=2,totalW=series.length*barW+(series.length-1)*gap;
+    const bars=rows.map((row,i)=>series.map((item,j)=>{
+      const value=row[item.key];
+      const barH=value/max*innerH;
+      const x=padX+i*groupW+(groupW-totalW)/2+j*(barW+gap);
+      const y=padY+innerH-barH;
+      return `<rect x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${barW}" height="${barH.toFixed(2)}" rx="2.5" fill="${item.color}" opacity=".94"><title>${MONTHS[i]} · ${item.label}: ${money(value)}</title></rect>`;
+    }).join('')).join('');
+    let targetLine='';
+    if(targets.length===12){
+      const pts=targets.map((value,i)=>`${(padX+(i+.5)*groupW).toFixed(2)},${(padY+innerH-(value/max)*innerH).toFixed(2)}`).join(' ');
+      targetLine=`<polyline points="${pts}" fill="none" stroke="#d7c58a" stroke-width="2" stroke-dasharray="5 5" opacity=".9"/>`;
+    }
+    const grid=[0,.25,.5,.75,1].map(t=>{const y=padY+innerH-t*innerH;return `<line x1="${padX}" y1="${y}" x2="${w-padX}" y2="${y}" stroke="#344238" stroke-width="1" opacity=".55"/>`;}).join('');
+    const hasData=values.some(value=>value>0);
+    return `<svg class="chart finance-chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Доходы, расходы, пополнения и снятия по месяцам за ${year}">${grid}${bars}${targetLine}</svg>${hasData?'':'<p class="chart-empty">За выбранный год пока нет операций. Добавь доход, расход, пополнение или снятие — график обновится автоматически.</p>'}`;
   }
   function renderFinance() {
     const f=financeTotals(),fund=fundTotals(),dp=downPayment(),mort=mortgageCalc();
     const housePct=percent(fund.housing,dp),carPct=percent(fund.car,state.settings.carPrice);
     const months=state.transactions.slice().sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))).slice(0,8);
+    const chartYear=getFinanceChartYear();
     $('#view-finance').innerHTML=pageHead('Финансы','Считай реальные поступления, расходы и переводы в накопительные фонды. Все суммы — в рублях.',`<button class="button button-soft" data-action="add-transaction" data-type="expense">− Расход</button><button class="button button-primary" data-action="add-transaction" data-type="income">＋ Доход</button>`)+`
       <div class="grid grid-4" style="margin-bottom:14px">${metric('ДОХОДЫ',money(f.income),'Все зарегистрированные поступления','↗')}${metric('РАСХОДЫ',money(f.expense),'Все зарегистрированные расходы','↘')}${metric('СВОБОДНЫЕ ДЕНЬГИ',money(f.freeCash),'После расходов и переводов в фонды','◉')}${metric('НАКОПЛЕНО',money(f.savings),'Жильё, автомобиль и подушка','⌂')}</div>
       <div class="callout callout-green" style="margin-bottom:14px">Пока нет стабильного заработка, сначала покрой обязательные расходы и выстрой денежный поток. Пополняй накопительные фонды только из свободного остатка — не за счёт денег на жизнь.</div><div class="grid layout-main-side"><div class="stack"><section class="panel"><div class="panel-head"><div><h3 class="panel-title">План накоплений</h3><p class="panel-note">Переводи деньги из свободного остатка в отдельные фонды</p></div><button class="button button-primary button-small" data-action="add-transaction" data-type="save">＋ Пополнить фонд</button></div>
@@ -312,13 +376,14 @@
         <div><div class="between"><div><strong class="small">Финансовая подушка</strong><div class="muted tiny">${money(fund.emergency)} из ${money(number(state.settings.monthlyEssentials)*3)}</div></div><strong>${percent(fund.emergency,number(state.settings.monthlyEssentials)*3)}%</strong></div><div class="progress" style="margin-top:8px"><span id="emergencyFundProgress" style="width:${percent(fund.emergency,number(state.settings.monthlyEssentials)*3)}%"></span></div></div></div>
         <div class="divider"></div><div class="between" style="margin-bottom:8px"><span class="muted tiny">Нераспределённые накопления</span><strong>${money(fund.unallocated)}</strong></div><div class="between"><span class="muted tiny">Перевести обратно из фонда</span><button class="button button-soft button-small" data-action="withdraw-fund">Снять накопления</button></div>
       </section>
-      <section class="panel"><div class="panel-head"><div><h3 class="panel-title">Доходы по месяцам</h3><p class="panel-note">Столбцы — факт, пунктирная линия — план</p></div><span class="tag green">2027</span></div>${chartSvg()}<div class="chart-labels">${MONTH_SHORT.map(m=>`<span>${m}</span>`).join('')}</div></section>
+      <section class="panel"><div class="panel-head"><div><h3 class="panel-title">Движение денег по месяцам</h3><p class="panel-note">Доходы, расходы и движения по накоплениям</p></div><label class="chart-year-control">Год <select id="financeChartYear">${financeYears().map(y=>`<option value="${y}" ${y===chartYear?'selected':''}>${y}</option>`).join('')}</select></label></div>${chartSvg(chartYear)}<div class="chart-labels">${MONTH_SHORT.map(m=>`<span>${m}</span>`).join('')}</div><div class="chart-legend"><span><i style="background:#9cde72"></i>Доходы</span><span><i style="background:#e58a78"></i>Расходы</span><span><i style="background:#82bdf0"></i>Пополнения</span><span><i style="background:#c2a1ed"></i>Снятия</span>${chartYear===2027?'<span><i class="legend-dash"></i>План дохода</span>':''}</div></section>
       <section class="panel"><div class="panel-head"><div><h3 class="panel-title">Последние операции</h3><p class="panel-note">Последние доходы, расходы и переводы за всё время</p></div><span class="tag">${state.transactions.length} записей</span></div>${months.length?`<div class="table-wrap"><table><thead><tr><th>Дата</th><th>Операция</th><th>Категория</th><th>Сумма</th><th></th></tr></thead><tbody>${months.map(t=>`<tr><td>${dateLabel(fromKey(t.date),{day:'numeric',month:'short'})}</td><td>${txnTypeName(t.type)}</td><td>${esc(t.category||fundName(t.fund))}</td><td class="${t.type==='income'||t.type==='withdraw'?'positive':t.type==='expense'?'negative':''}">${t.type==='income'||t.type==='withdraw'?'+':'−'}${money(t.amount)}</td><td><div class="table-actions"><button class="icon-action" data-action="edit-transaction" data-id="${esc(t.id)}">···</button><button class="icon-action" data-action="delete-transaction" data-id="${esc(t.id)}">×</button></div></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Добавь первую операцию, чтобы начать вести бюджет.</div>'}</section></div>
       <div class="stack"><section class="panel"><div class="panel-head"><div><h3 class="panel-title">План квартиры через ипотеку</h3><p class="panel-note">Параметры — сценарий для расчёта, а не предложение банка</p></div><span class="tag blue">Ипотека</span></div>
         <div class="field-grid"><div class="field"><label>Стоимость квартиры, ₽</label><input id="finApartment" type="number" min="0" step="10000" value="${number(state.settings.apartmentPrice)}"></div><div class="field"><label>Первоначальный взнос, %</label><input id="finDownPercent" type="number" min="0" max="100" step="1" value="${number(state.settings.downPaymentPercent)}"></div><div class="field"><label>Ставка, % годовых</label><input id="finRate" type="number" min="0" step="0.1" placeholder="Введи ставку" value="${esc(state.settings.mortgageRate)}"></div><div class="field"><label>Срок, лет</label><input id="finYears" type="number" min="1" max="40" value="${number(state.settings.mortgageYears)}"></div><div class="field"><label>Цена автомобиля, ₽</label><input id="finCar" type="number" min="0" step="10000" value="${number(state.settings.carPrice)}"></div><div class="field"><label>Обязательные расходы в месяц, ₽</label><input id="finEssentials" type="number" min="0" step="1000" value="${number(state.settings.monthlyEssentials)}"></div></div>
         <div class="divider"></div><div class="metric-label">ОРИЕНТИР ПЕРВОНАЧАЛЬНОГО ВЗНОСА</div><div class="money-large" id="finDpValue">${money(dp)}</div><div class="metric-caption" id="finLoanValue">Сумма кредита: ${money(mort.principal)}</div><div class="divider"></div><div class="metric-label">РАСЧЁТНЫЙ ПЛАТЁЖ В МЕСЯЦ</div><div class="money-large" id="mortgagePayment">${mort.valid?money(mort.payment):'—'}</div><div class="metric-caption" id="mortgageDetails">${mort.valid?`Переплата за срок: ${money(mort.overpay)}`:'Укажи ставку, чтобы рассчитать аннуитетный платёж.'}</div><p class="muted tiny" style="margin-bottom:0">Не включает страховку, оценку, комиссии и возможные изменения условий. Проверь актуальные условия у банка.</p>
       </section><section class="panel"><h3 class="panel-title">Бюджет и ориентиры</h3><div class="list-row"><span class="muted small">Цель накоплений на 2027</span><strong>${money(state.settings.targetSavings)}</strong></div><div class="list-row"><span class="muted small">Ориентир подушки (3 месяца)</span><strong>${money(number(state.settings.monthlyEssentials)*3)}</strong></div><div class="list-row"><span class="muted small">Текущий чистый остаток</span><strong>${money(f.net)}</strong></div><div class="btn-row"><button class="button button-soft button-small" data-action="add-transaction" data-type="save">Пополнить фонд</button><button class="button button-soft button-small" data-nav="settings">Настройки целей →</button></div></section></div></div>`;
     ['finApartment','finDownPercent','finRate','finYears','finCar','finEssentials'].forEach(id=>$( '#'+id)?.addEventListener('change',saveFinanceFields));
+    $('#financeChartYear')?.addEventListener('change', e=>{financeChartYear=Number(e.target.value)||2027;renderFinance();});
   }
   function saveFinanceFields() {
     state.settings.apartmentPrice=Math.max(0,number($('#finApartment')?.value));
@@ -350,28 +415,46 @@
     $('#view-growth').insertAdjacentHTML('beforeend',`<div class="grid grid-2" style="margin-top:14px"><section class="panel"><div class="panel-head"><div><h3 class="panel-title">История чтения</h3><p class="panel-note">Последние 12 записей страниц</p></div><span class="tag">${state.readingLogs.length}</span></div>${readingHistory.length?readingHistory.map(log=>{const b=state.books.find(x=>x.id===log.bookId);return `<div class="list-row"><div class="list-row-main"><div class="list-row-title">${esc(b?.title||'Книга удалена')}</div><div class="list-row-sub">${log.date?dateLabel(fromKey(log.date)):'Без даты'} · ${number(log.pages)} стр.</div></div><button class="icon-action danger-action" data-action="delete-reading-log" data-id="${esc(log.id)}" aria-label="Удалить запись чтения">×</button></div>`}).join(''):'<div class="empty">Здесь появятся записи о прочитанных страницах.</div>'}</section><section class="panel"><div class="panel-head"><div><h3 class="panel-title">Журнал занятий на гитаре</h3><p class="panel-note">Последние 12 практик</p></div><span class="tag">${state.guitarSessions.length}</span></div>${guitarHistory.length?guitarHistory.map(x=>`<div class="list-row"><div class="list-row-main"><div class="list-row-title">${esc(x.focus||'Практика на гитаре')}</div><div class="list-row-sub">${x.date?dateLabel(fromKey(x.date)):'Без даты'} · ${number(x.minutes)} мин${x.note?' · '+esc(x.note):''}</div></div><button class="icon-action danger-action" data-action="delete-guitar-session" data-id="${esc(x.id)}" aria-label="Удалить занятие">×</button></div>`).join(''):'<div class="empty">Здесь появятся записи о занятиях.</div>'}</section></div>`);
   }
   function bookStatusName(s) { return ({planned:'В планах',reading:'Читаю',completed:'Прочитана'})[s]||'В планах'; }
+  function openWorkoutDeleteModal(workoutId) {
+    const workout = state.workouts.find(item => String(item.id) === String(workoutId));
+    if (!workout) { toast('Тренировка уже отсутствует'); renderSport(); return; }
+    const label = `${workout.type || 'Тренировка'}${workout.date ? ' · ' + dateLabel(fromKey(workout.date), {day:'numeric', month:'long', year:'numeric'}) : ''}`;
+    $('#modalCard').innerHTML = `<div class="modal-head"><div><h2 class="modal-title" id="modalTitle">Удалить тренировку?</h2><p class="modal-desc">Запись будет удалена из истории и недельной статистики.</p></div><button class="modal-close" type="button" data-action="close-modal" aria-label="Закрыть">✕</button></div><div class="panel panel-flat" style="margin:8px 0 16px"><strong>${esc(label)}</strong><div class="muted tiny" style="margin-top:5px">${number(workout.minutes)} минут${workout.note ? ' · ' + esc(workout.note) : ''}</div></div><div class="modal-actions"><button class="button button-soft" type="button" data-action="close-modal">Отмена</button><button class="button button-danger" type="button" data-action="confirm-delete-workout" data-id="${esc(workout.id)}">Да, удалить</button></div>`;
+    $('#modalLayer').classList.add('show');
+    $('#modalLayer').setAttribute('aria-hidden','false');
+    document.body.classList.add('modal-open');
+  }
+  function removeWorkout(workoutId) {
+    const before = state.workouts.length;
+    state.workouts = state.workouts.filter(item => String(item.id) !== String(workoutId));
+    if (state.workouts.length === before) { closeModal(); toast('Не удалось найти эту тренировку. Обнови список и попробуй снова.'); renderSport(); return; }
+    saveState();
+    closeModal();
+    renderSport();
+    renderDashboard();
+    renderGoals();
+    renderAnalytics();
+    renderReviews();
+    toast('Тренировка удалена');
+  }
   function renderSport() {
-    const last30=state.workouts.filter(w=>w.date>=dateKey(addDays(new Date(),-30))); const thisWeek=state.workouts.filter(w=>w.date>=activeWeek&&w.date<=dateKey(addDays(fromKey(activeWeek),6)));
-    const minutes=state.workouts.reduce((s,w)=>s+number(w.minutes),0);
+    const last30=state.workouts.filter(w=>String(w.date||'')>=dateKey(addDays(new Date(),-30)));
+    const thisWeek=state.workouts.filter(w=>String(w.date||'')>=activeWeek&&String(w.date||'')<=dateKey(addDays(fromKey(activeWeek),6)));
+    const minutes=state.workouts.reduce((sum,w)=>sum+number(w.minutes),0);
     const history=state.workouts.slice().sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
-    const workoutCards=history.map(w=>{
-      const deleting=pendingWorkoutDeleteId===w.id;
-      return `<article class="workout-item">
-        <div class="workout-item-main">
-          <div class="workout-item-date">${w.date?dateLabel(fromKey(w.date),{day:'numeric',month:'long',year:'numeric'}):'Дата не указана'}</div>
-          <div class="workout-item-title">${esc(w.type||'Тренировка')}</div>
-          <div class="workout-item-meta"><span>◷ ${number(w.minutes)} мин</span>${w.note?`<span>${esc(w.note)}</span>`:''}</div>
-        </div>
-        <div class="workout-item-actions">
-          ${deleting
-            ? `<span class="workout-confirm-label">Удалить эту тренировку?</span><button class="button button-danger button-small" type="button" data-action="confirm-delete-workout" data-id="${esc(w.id)}">Да, удалить</button><button class="button button-soft button-small" type="button" data-action="cancel-delete-workout" data-id="${esc(w.id)}">Отмена</button>`
-            : `<button class="button button-danger button-small workout-delete-button" type="button" data-action="delete-workout" data-id="${esc(w.id)}" aria-label="Удалить тренировку ${esc(w.type||'')}">Удалить</button>`}
-        </div>
-      </article>`;
-    }).join('');
+    const workoutCards=history.map(w=>`<article class="workout-item" data-workout-card="${esc(w.id)}">
+      <div class="workout-item-main">
+        <div class="workout-item-date">${w.date?dateLabel(fromKey(w.date),{day:'numeric',month:'long',year:'numeric'}):'Дата не указана'}</div>
+        <div class="workout-item-title">${esc(w.type||'Тренировка')}</div>
+        <div class="workout-item-meta"><span>◷ ${number(w.minutes)} мин</span>${w.note?`<span>${esc(w.note)}</span>`:''}</div>
+      </div>
+      <div class="workout-item-actions">
+        <button class="button button-danger button-small workout-delete-button" type="button" data-workout-delete="${esc(w.id)}" aria-label="Удалить тренировку ${esc(w.type||'')}">Удалить</button>
+      </div>
+    </article>`).join('');
     $('#view-sport').innerHTML=pageHead('Спорт','Начинай постепенно. Главный показатель — регулярность, восстановление и техника.',`<button class="button button-primary" data-action="add-workout">＋ Записать тренировку</button>`)+`
       <div class="grid grid-4" style="margin-bottom:14px">${metric('ТРЕНИРОВОК ВСЕГО',state.workouts.length,'Весь период','↗')}${metric('ЗА ЭТУ НЕДЕЛЮ',`${thisWeek.length}/3`,'Ориентир — три занятия','✓')}${metric('ЗА 30 ДНЕЙ',last30.length,'Регулярность','◷')}${metric('ВРЕМЯ ТРЕНИРОВОК',`${Math.round(minutes/60*10)/10} ч`,'Суммарная длительность','⌁')}</div>
-      <div class="grid layout-main-side"><section class="panel"><div class="panel-head"><div><h3 class="panel-title">История тренировок</h3><p class="panel-note">Каждая запись имеет отдельную кнопку удаления — она доступна и на телефоне.</p></div><span class="tag green">${thisWeek.length} на неделе</span></div>${history.length?`<div class="workout-history">${workoutCards}</div>`:'<div class="empty">Тренировок пока нет. Начни с лёгкой прогулки или короткой тренировки.</div>'}</section>
+      <div class="grid layout-main-side"><section class="panel"><div class="panel-head"><div><h3 class="panel-title">История тренировок</h3><p class="panel-note">Удаление доступно непосредственно на каждой записи.</p></div><span class="tag green">${thisWeek.length} на неделе</span></div>${history.length?`<div class="workout-history">${workoutCards}</div>`:'<div class="empty">Тренировок пока нет. Начни с лёгкой прогулки или короткой тренировки.</div>'}</section>
       <section class="stack"><div class="panel"><h3 class="panel-title">Стартовая схема</h3><p class="panel-note">Простой вариант на первые 4 недели. Подстрой под самочувствие и доступный инвентарь.</p><div class="list-row"><div class="list-row-main"><div class="list-row-title">Вторник · всё тело</div><div class="list-row-sub">Лёгкая разминка, базовые движения, растяжка</div></div><span class="tag">30–40 мин</span></div><div class="list-row"><div class="list-row-main"><div class="list-row-title">Четверг · ходьба и мобилити</div><div class="list-row-sub">Умеренный темп, движения без боли</div></div><span class="tag">30–40 мин</span></div><div class="list-row"><div class="list-row-main"><div class="list-row-title">Суббота · всё тело</div><div class="list-row-sub">Повтори упражнения, не гонись за весами</div></div><span class="tag">30–40 мин</span></div><div class="callout callout-green" style="margin-top:12px">Если давно не тренировался, начинай с комфортной нагрузки. При боли, головокружении или плохом самочувствии остановись.</div></div><div class="panel"><h3 class="panel-title">Недельная цель</h3><div class="between" style="margin:12px 0 7px"><span class="muted small">Тренировки</span><strong>${thisWeek.length}/3</strong></div><div class="progress"><span style="width:${percent(thisWeek.length,3)}%"></span></div><p class="muted tiny">Сначала закрепи привычку 3 раза в неделю. Затем можно постепенно увеличивать объём.</p></div></section></div>`;
   }
   function renderMusic() {
@@ -398,44 +481,14 @@
       <div class="grid grid-2"><section class="panel"><div class="panel-head"><div><h3 class="panel-title">Твои исходные параметры</h3><p class="panel-note">План настроен под Россию и рубли</p></div><span class="tag green">RUB · Россия</span></div><form id="settingsForm"><div class="field-grid"><div class="field"><label>Имя (необязательно)</label><input name="name" value="${esc(state.profile.name)}" placeholder="Как к тебе обращаться"></div><div class="field"><label>Страна</label><input value="Россия" disabled></div><div class="field"><label>Стоимость квартиры, ₽</label><input name="apartmentPrice" type="number" min="0" value="${number(state.settings.apartmentPrice)}"></div><div class="field"><label>Первоначальный взнос, %</label><input name="downPaymentPercent" type="number" min="0" max="100" value="${number(state.settings.downPaymentPercent)}"></div><div class="field"><label>Стоимость автомобиля, ₽</label><input name="carPrice" type="number" min="0" value="${number(state.settings.carPrice)}"></div><div class="field"><label>Цель накоплений на 2027, ₽</label><input name="targetSavings" type="number" min="0" value="${number(state.settings.targetSavings)}"><div class="field-hint">100 000 ₽ — предварительный ориентир, его можно пересмотреть после первых месяцев учёта.</div></div><div class="field"><label>Обязательные расходы в месяц, ₽</label><input name="monthlyEssentials" type="number" min="0" value="${number(state.settings.monthlyEssentials)}"></div><div class="field"><label>Плановая ставка ипотеки, %</label><input name="mortgageRate" type="number" min="0" step="0.1" value="${esc(state.settings.mortgageRate)}" placeholder="Укажи ставку банка"></div><div class="field"><label>Срок ипотеки, лет</label><input name="mortgageYears" type="number" min="1" max="40" value="${number(state.settings.mortgageYears)}"></div><div class="field"><label>Стартовый свободный остаток, ₽</label><input name="openingCash" type="number" min="0" value="${number(state.settings.openingCash)}"></div><div class="field"><label>Стартовые накопления (общие), ₽</label><input name="openingSavings" type="number" min="0" value="${number(state.settings.openingSavings)}"></div></div><div class="btn-row"><button class="button button-primary" type="submit">Сохранить параметры</button></div></form><p class="muted tiny">20% первоначального взноса — редактируемый расчётный сценарий, а не гарантия одобрения банка.</p></section>
       <div class="stack"><section class="panel"><h3 class="panel-title">Месячные цели по доходу</h3><p class="panel-note">Плановые ориентиры из стартового плана. Можно менять.</p><form id="incomeTargetsForm"><div class="field-grid">${MONTHS.map((m,i)=>`<div class="field"><label>${m}, ₽</label><input name="target-${i}" type="number" min="0" step="1000" value="${number(state.settings.incomeTargets[i]||0)}"></div>`).join('')}</div><div class="btn-row"><button class="button button-primary" type="submit">Сохранить цели по доходу</button></div></form></section>
       <section class="panel"><h3 class="panel-title">Данные приложения</h3><div class="setting-row"><div><div class="setting-title">Экспортировать все данные</div><div class="setting-desc">Скачает JSON-файл с задачами, заказами, финансами и журналами.</div></div><button class="button button-soft button-small" data-action="export">Экспорт</button></div><div class="setting-row"><div><div class="setting-title">Восстановить резервную копию</div><div class="setting-desc">Импортирует ранее сохранённый JSON-файл.</div></div><button class="button button-soft button-small" data-action="import">Импорт</button></div><div class="setting-row"><div><div class="setting-title">Удалить все данные</div><div class="setting-desc">Сбросит локальный прогресс на этом устройстве.</div></div><button class="button button-danger button-small" data-action="reset">Сброс</button></div></section>
-      <section class="panel"><h3 class="panel-title">О приложении</h3><p class="muted tiny">Мой 2027 · LIFE OS 3.4. Данные хранятся локально в браузере на этом устройстве. Используй экспорт резервной копии для переноса на другое устройство.</p><div class="flex"><span class="tag green">PWA</span><span class="tag">Офлайн-кэш</span><span class="tag">Локальное хранение</span></div></section></div></div>`;
+      <section class="panel"><h3 class="panel-title">О приложении</h3><p class="muted tiny">Мой 2027 · LIFE OS 3.6. Данные хранятся локально в браузере на этом устройстве. Используй экспорт резервной копии для переноса на другое устройство.</p><div class="flex"><span class="tag green">PWA</span><span class="tag">Офлайн-кэш</span><span class="tag">Локальное хранение</span></div></section></div></div>`;
     $('#settingsForm')?.addEventListener('submit',e=>{e.preventDefault();const fd=new FormData(e.currentTarget);state.profile.name=String(fd.get('name')||'').trim();['apartmentPrice','downPaymentPercent','carPrice','targetSavings','monthlyEssentials','mortgageYears','openingCash','openingSavings'].forEach(k=>state.settings[k]=Math.max(0,number(fd.get(k))));state.settings.downPaymentPercent=Math.min(100,state.settings.downPaymentPercent);state.settings.mortgageRate=String(fd.get('mortgageRate')||'').trim();saveState();toast('Параметры сохранены');renderSettings();});
     $('#incomeTargetsForm')?.addEventListener('submit',e=>{e.preventDefault();const fd=new FormData(e.currentTarget);state.settings.incomeTargets=MONTHS.map((_,i)=>Math.max(0,number(fd.get(`target-${i}`))));saveState();toast('План доходов обновлён');renderSettings();});
   }
-  // ===== LIFE OS 3.4: CRM, календарь, привычки, фокус и аналитика =====
+  // ===== LIFE OS 3.6: финансы, CRM и исправления =====
   function dateInWeek(date, key){const end=dateKey(addDays(fromKey(key),6));return date>=key&&date<=end;}
   function clientName(id){return state.clients.find(c=>c.id===id)?.name||'';}
-  function normalizeHabitLogs(){
-    const habits=Array.isArray(state.habits)?state.habits:[];
-    const logs=Array.isArray(state.habitLogs)?state.habitLogs:[];
-    const seen=new Set();
-    state.habitLogs=logs.filter(x=>x&&x.habitId&&x.date).map(x=>{
-      const h=habits.find(item=>item.id===x.habitId);
-      // Earlier versions stored a checked day as value=1; preserve that as a completed target.
-      const raw=number(x.value);
-      return {...x,value:raw===1&&number(h?.target)>1?number(h.target):(raw>0?raw:0)};
-    }).filter(x=>{const key=`${x.habitId}|${x.date}`;if(seen.has(key))return false;seen.add(key);return true;});
-  }
-  function logHabit(habitId,date){return (state.habitLogs||[]).find(x=>x.habitId===habitId&&x.date===date)||null;}
-  function habitRate(days=7){
-    const from=dateKey(addDays(new Date(),-(days-1))),to=dateKey(new Date());
-    const habitMap=new Map((state.habits||[]).map(h=>[h.id,number(h.target)||1]));
-    const unique=new Map();
-    (state.habitLogs||[]).filter(x=>x.date>=from&&x.date<=to&&habitMap.has(x.habitId)).forEach(x=>unique.set(`${x.habitId}|${x.date}`,x));
-    const logs=[...unique.values()];
-    const done=logs.filter(x=>number(x.value)>=habitMap.get(x.habitId)).length;
-    const due=(state.habits||[]).length*days;
-    return {done,due,pct:percent(done,due)};
-  }
-  function habitWeekStats(key){
-    const end=dateKey(addDays(fromKey(key),6));
-    const map=new Map((state.habits||[]).map(h=>[h.id,number(h.target)||1]));
-    const logs=(state.habitLogs||[]).filter(x=>x.date>=key&&x.date<=end&&map.has(x.habitId));
-    const done=logs.filter(x=>number(x.value)>=map.get(x.habitId)).length;
-    const due=(state.habits||[]).length*7;
-    return {done,due,pct:percent(done,due),logs};
-  }
-  function getXP(){return state.tasks.filter(t=>t.done).length*10+state.workouts.length*20+state.books.filter(b=>b.status==='completed').length*100+state.guitarSessions.length*10+state.tracks.filter(t=>t.status==='released').length*150+(state.habitLogs||[]).length*5+state.projects.filter(p=>p.status==='done').length*50;}
+  function getXP(){return state.tasks.filter(t=>t.done).length*10+state.workouts.length*20+state.books.filter(b=>b.status==='completed').length*100+state.guitarSessions.length*10+state.tracks.filter(t=>t.status==='released').length*150+state.projects.filter(p=>p.status==='done').length*50;}
   function getLevel(){const xp=getXP();return {xp,level:Math.floor(xp/300)+1,within:xp%300,next:300-(xp%300)};}
   function getAchievements(){const n=getLevel().xp;return [
     ['first-task','Первый шаг','Выполнить первую задачу',state.tasks.some(t=>t.done)],
@@ -445,53 +498,19 @@
     ['guitar-first','Первые аккорды','Записать первое занятие на гитаре',state.guitarSessions.length>0],
     ['sport-20','В движении','Провести 20 тренировок',state.workouts.length>=20],
     ['first-release','Премьера','Выпустить первый трек',countReleasedTracks()>=1],
-    ['focus-10h','Глубокая работа','Накопить 10 часов фокусной работы',state.timeEntries.reduce((s,x)=>s+number(x.minutes),0)>=600],
+    ['four-reviews','Регулярная сверка','Сохранить 4 еженедельных отчёта',Object.values(state.reviews).filter(r=>r&&r.savedAt).length>=4],
     ['xp-1000','Первый уровень мастерства','Набрать 1000 XP',n>=1000],
     ['week-75','Сильная неделя','Выполнить 75% задач выбранной недели',weekTasksSummary(activeWeek).pct>=75]
   ];}
-  function renderFocus(){
-    const today=dateKey(new Date()),tasks=state.tasks.filter(t=>t.date===today&&!t.done).sort((a,b)=>Number(b.focusDate===today)-Number(a.focusDate===today)||Number(b.priority==='high')-Number(a.priority==='high'));
-    const active=state.settings.activeTimer||null;const selected=tasks.filter(t=>t.focusDate===today).slice(0,3);const lv=getLevel();
-    $('#view-focus').innerHTML=pageHead('Режим фокуса','Три приоритета, таймер и учёт времени без лишних отвлечений.',`<button class="button button-soft" data-action="focus-add-task">＋ Задача</button>`)+
-      `<div class="grid layout-main-side"><section class="panel focus-panel"><div class="kicker">ГЛУБОКАЯ РАБОТА</div><div class="focus-clock" id="focusTimerReadout">${active?'25:00':`${pad(number(state.settings.pomodoroWork)||25)}:00`}</div><div class="muted tiny" id="focusTimerLabel">${active?esc(active.title||'Фокусная сессия'):'Выбери задачу и начни 25 минут работы'}</div><div class="focus-controls">${active?`<button class="button button-danger" data-action="focus-stop">■ Завершить сессию</button>`:`<button class="button button-primary" data-action="focus-start">▶ Начать фокус</button>`}<button class="button button-soft" data-action="focus-manual-log">＋ Записать время</button></div><div class="focus-timer-meta"><span>Работа: ${number(state.settings.pomodoroWork)||25} мин</span><span>Перерыв: ${number(state.settings.pomodoroBreak)||5} мин</span></div></section>
-      <section class="panel"><div class="panel-head"><div><h3 class="panel-title">Три главных приоритета</h3><p class="panel-note">Выбери не более трёх задач на сегодня</p></div><span class="tag green">${selected.length}/3</span></div>${tasks.length?tasks.map(t=>`<div class="focus-task ${t.focusDate===today?'selected':''}"><div class="focus-task-main"><strong>${esc(t.title)}</strong><div class="task-meta">${t.duration||0} мин · ${categoryName(t.category)} · ${t.priority==='high'?'Высокий приоритет':'Обычный приоритет'}</div></div><button class="button button-small ${t.focusDate===today?'button-primary':'button-soft'}" data-action="toggle-focus-task" data-id="${esc(t.id)}">${t.focusDate===today?'Выбрано':'В фокус'}</button><button class="icon-action" data-action="start-task-timer" data-id="${esc(t.id)}">▶</button></div>`).join(''):'<div class="empty">На сегодня нет незавершённых задач. Добавь одну важную задачу.</div>'}<div class="btn-row" style="margin-top:12px"><button class="button button-soft button-small" data-nav="planner">Открыть весь план</button></div></section></div>
-      <div class="grid grid-3" style="margin-top:14px">${metric('УРОВЕНЬ',String(lv.level),`${lv.xp} XP всего`,'✧')}${metric('ДО СЛЕДУЮЩЕГО УРОВНЯ',`${lv.next} XP`,'300 XP на уровень','↗')}${metric('УЧЁТ ВРЕМЕНИ',`${Math.round((state.timeEntries||[]).reduce((s,x)=>s+number(x.minutes),0)/60*10)/10} ч`,'Зафиксировано сессий','◷')}</div>
-      <section class="panel" style="margin-top:14px"><div class="panel-head"><div><h3 class="panel-title">Последние рабочие сессии</h3><p class="panel-note">Фактическое время, проведённое за задачами</p></div></div>${state.timeEntries.slice(0,8).map(x=>`<div class="list-row"><div class="list-row-main"><div class="list-row-title">${esc(x.title||'Фокусная работа')}</div><div class="list-row-sub">${dateLabel(fromKey(x.date))}</div></div><strong>${number(x.minutes)} мин</strong><button class="icon-action danger-action" data-action="delete-time-entry" data-id="${esc(x.id)}" aria-label="Удалить рабочую сессию">×</button></div>`).join('')||'<div class="empty">Пока нет записей. Запусти таймер или добавь время вручную.</div>'}</section>`;
-    if(active)startFocusClock();
-  }
-  function startFocusClock(){if(focusInterval)clearInterval(focusInterval);const tick=()=>{const t=state.settings.activeTimer;if(!t){clearInterval(focusInterval);focusInterval=null;return;}const elapsed=Math.floor((Date.now()-t.startedAt)/1000),left=Math.max(0,number(t.durationSeconds)-elapsed),el=$('#focusTimerReadout');if(el)el.textContent=`${pad(Math.floor(left/60))}:${pad(left%60)}`;if(left<=0){const mins=Math.max(1,Math.round(elapsed/60));state.timeEntries.unshift({id:uid(),date:dateKey(new Date()),minutes:mins,title:t.title||'Фокусная сессия',taskId:t.taskId||''});state.settings.activeTimer=null;saveState();clearInterval(focusInterval);focusInterval=null;toast('Фокус-сессия завершена. Время записано.');renderFocus();}};tick();focusInterval=setInterval(tick,1000);}
-  function startFocus(taskId=''){if(state.settings.activeTimer)return toast('Таймер уже запущен');const task=state.tasks.find(t=>t.id===taskId);state.settings.activeTimer={startedAt:Date.now(),durationSeconds:(number(state.settings.pomodoroWork)||25)*60,taskId,title:task?.title||'Фокусная сессия'};saveState();renderFocus();toast('Фокус-сессия началась');}
-  function stopFocus(){const t=state.settings.activeTimer;if(!t)return;const mins=Math.max(1,Math.round((Date.now()-t.startedAt)/60000));state.timeEntries.unshift({id:uid(),date:dateKey(new Date()),minutes:mins,title:t.title||'Фокусная сессия',taskId:t.taskId||''});state.settings.activeTimer=null;if(focusInterval)clearInterval(focusInterval);focusInterval=null;saveState();renderFocus();toast(`Записано ${mins} минут`);}
-  function renderCalendar(){
-    const first=new Date(calendarCursor.getFullYear(),calendarCursor.getMonth(),1,12),month=first.getMonth(),start=mondayOf(first),days=Array.from({length:42},(_,i)=>addDays(start,i)),today=dateKey(new Date());
-    $('#view-calendar').innerHTML=pageHead('Календарь','Задачи, дедлайны и занятия по дням. Нажми на дату, чтобы добавить задачу.',`<div class="week-controls"><button data-action="calendar-prev">‹</button><span class="week-label">${MONTHS[month]} ${first.getFullYear()}</span><button data-action="calendar-next">›</button></div><button class="button button-primary" data-action="calendar-add-today">＋ Сегодня</button>`)+
-      `<section class="panel"><div class="calendar-grid calendar-weekdays">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(x=>`<div>${x}</div>`).join('')}</div><div class="calendar-grid">${days.map(d=>{const key=dateKey(d),inMonth=d.getMonth()===month,ts=state.tasks.filter(t=>t.date===key),ws=state.workouts.filter(x=>x.date===key),deadline=state.projects.filter(p=>p.dueDate===key&&!['done','lost'].includes(p.status));return `<button class="calendar-day ${inMonth?'':'outside'} ${key===today?'today':''}" data-action="calendar-day" data-date="${key}"><span class="calendar-day-number">${d.getDate()}</span>${ts.slice(0,2).map(t=>`<span class="calendar-dot-task ${t.done?'done':''}">${esc(t.title)}</span>`).join('')}${deadline.length?`<span class="calendar-dot-deadline">◆ ${deadline.length} дедлайн</span>`:''}${ws.length?`<span class="calendar-dot-workout">● ${ws.length} трен.</span>`:''}${ts.length>2?`<small>+${ts.length-2} ещё</small>`:''}</button>`}).join('')}</div></section>
-      <div class="grid grid-2" style="margin-top:14px"><section class="panel"><h3 class="panel-title">Ближайшие дедлайны</h3>${state.projects.filter(p=>p.dueDate>=today&&!['done','lost'].includes(p.status)).sort((a,b)=>a.dueDate.localeCompare(b.dueDate)).slice(0,8).map(p=>`<div class="list-row"><div class="list-row-main"><div class="list-row-title">${esc(p.title)}</div><div class="list-row-sub">${esc(p.client||'Без клиента')}</div></div><strong>${dateLabel(fromKey(p.dueDate),{day:'numeric',month:'short'})}</strong></div>`).join('')||'<div class="empty">Нет ближайших дедлайнов.</div>'}</section><section class="panel"><h3 class="panel-title">Загрузка по неделе</h3>${[0,1,2,3,4,5,6].map(i=>{const d=addDays(mondayOf(new Date()),i),k=dateKey(d),mins=state.tasks.filter(t=>t.date===k).reduce((s,t)=>s+number(t.duration),0),cap=number(state.settings.dailyCapacityMinutes)||150;return `<div class="bar-row" style="margin:12px 0"><span class="bar-label">${DAY_SHORT[i]}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.min(100,mins/cap*100)}%"></div></div><strong class="bar-value">${mins} мин</strong></div>`}).join('')}</section></div>`;
-  }
-  function renderHabits(){
-    const start=fromKey(habitWeek),days=Array.from({length:7},(_,i)=>addDays(start,i)),stats=habitWeekStats(habitWeek),end=dateKey(addDays(start,6));
-    const fmtDate=d=>dateLabel(d,{day:'numeric',month:'short'});
-    const recentLogs=(state.habitLogs||[]).filter(log=>state.habits.some(h=>h.id===log.habitId)).slice().sort((a,b)=>b.date.localeCompare(a.date)||String(b.id).localeCompare(String(a.id))).slice(0,30);
-    $('#view-habits').innerHTML=pageHead('Привычки','Записывай фактическое количество страниц, минут или повторений. История отметок остаётся доступной по неделям.',`<div class="habit-week-controls"><button class="button button-soft button-small" data-action="habit-prev" aria-label="Предыдущая неделя">‹</button><span>${fmtDate(start)} — ${fmtDate(fromKey(end))}</span><button class="button button-soft button-small" data-action="habit-next" aria-label="Следующая неделя">›</button><button class="button button-soft button-small" data-action="habit-current">Сегодня</button></div><button class="button button-primary" data-action="add-habit">＋ Привычка</button>`)+
-      `<div class="grid grid-3" style="margin-bottom:14px">${metric('ВЫПОЛНЕНО ЗА НЕДЕЛЮ',`${stats.done}/${stats.due}`,'Достигнут дневной целевой порог','✓')}${metric('РЕГУЛЯРНОСТЬ',`${stats.pct}%`,'За выбранную неделю','↗')}${metric('ЗАПИСЕЙ ЗА НЕДЕЛЮ',String(stats.logs.length),'Фактические отметки','✧')}</div>
-      <section class="panel"><div class="panel-head"><div><h3 class="panel-title">Мои привычки</h3><p class="panel-note">Нажми на день, чтобы внести или изменить значение. Например, 25 страниц или 30 минут.</p></div></div>${state.habits.map(h=>{
-        const target=Math.max(1,number(h.target)),unit=h.unit||'раз';
-        return `<article class="habit-card"><div class="habit-card-head"><div class="habit-title-block"><strong>${esc(h.title)}</strong><div class="task-meta">Цель: ${target} ${esc(unit)} в день</div></div><div class="table-actions"><button class="icon-action" data-action="edit-habit" data-id="${esc(h.id)}" aria-label="Изменить привычку">Изменить</button><button class="icon-action danger-action" data-action="delete-habit" data-id="${esc(h.id)}" aria-label="Удалить привычку">Удалить</button></div></div><div class="habit-week">${days.map(d=>{
-          const k=dateKey(d),log=logHabit(h.id,k),value=number(log?.value),done=value>=target;
-          return `<button type="button" class="habit-check ${done?'checked':''} ${value>0&&!done?'partial':''}" data-action="record-habit" data-id="${esc(h.id)}" data-date="${k}" aria-label="${esc(h.title)} — ${fmtDate(d)}: ${value>0?value+' '+unit:'нет записи'}"><strong>${DAY_SHORT[(d.getDay()+6)%7]}</strong><span>${d.getDate()}</span><small>${value>0?esc(value):'+'}</small></button>`;
-        }).join('')}</div><div class="habit-summary-line"><span>${days.reduce((sum,d)=>sum+(number(logHabit(h.id,dateKey(d))?.value)>=target?1:0),0)} из 7 дней достигнута цель</span><button class="text-action" data-action="record-habit" data-id="${esc(h.id)}" data-date="${dateKey(new Date())}">＋ Записать сегодня</button></div></article>`;
-      }).join('')||'<div class="empty">Пока нет привычек. Добавь первую — например, чтение, гитару или зарядку.</div>'}</section>
-      <section class="panel habit-history-panel"><div class="panel-head"><div><h3 class="panel-title">Последние записи</h3><p class="panel-note">Показываются последние 30 записей за всё время — даже если они относятся к другой неделе.</p></div><span class="tag">${recentLogs.length} из ${state.habitLogs.length}</span></div>${recentLogs.length?`<div class="habit-history-list">${recentLogs.map(log=>{const h=state.habits.find(x=>x.id===log.habitId);if(!h)return '';return `<div class="habit-history-row"><div class="habit-history-main"><strong>${esc(h.title)}</strong><small>${fmtDate(fromKey(log.date))} · ${number(log.value)} ${esc(h.unit||'раз')}${log.note?' · '+esc(log.note):''}</small></div><div class="table-actions"><button class="icon-action" data-action="edit-habit-log" data-id="${esc(log.id)}" aria-label="Изменить запись">Изменить</button><button class="icon-action danger-action" data-action="delete-habit-log" data-id="${esc(log.id)}" aria-label="Удалить запись">×</button></div></div>`}).join('')}</div>`:'<div class="empty">Пока нет записей. Нажми «+» на нужном дне, чтобы добавить первую.</div>'}</section>`;
-  }
   function renderAnalytics(){
-    const year=2027,months=MONTHS.map((m,i)=>({name:MONTH_SHORT[i],income:monthIncome(year,i),expense:state.transactions.filter(t=>t.type==='expense'&&t.date.startsWith(`${year}-${pad(i+1)}`)).reduce((s,t)=>s+number(t.amount),0)})),max=Math.max(1000,...months.map(x=>Math.max(x.income,x.expense))),f=financeTotals(),done=state.tasks.filter(t=>t.done).length,total=state.tasks.length,lv=getLevel(),ach=getAchievements(),unlocked=ach.filter(x=>x[3]);
+    const year=getFinanceChartYear(),series=financeMonthSeries(year),months=MONTHS.map((m,i)=>({name:MONTH_SHORT[i],income:series[i].income,expense:series[i].expense})),max=Math.max(1000,...months.map(x=>Math.max(x.income,x.expense))),f=financeTotals(),done=state.tasks.filter(t=>t.done).length,total=state.tasks.length,lv=getLevel(),ach=getAchievements(),unlocked=ach.filter(x=>x[3]);
     const serviceTotals={};state.projects.forEach(p=>{const k=p.service||'Не указано';serviceTotals[k]=(serviceTotals[k]||0)+number(p.budget)});
     const avg=state.projects.filter(p=>number(p.budget)>0);const avgCheck=avg.length?avg.reduce((s,p)=>s+number(p.budget),0)/avg.length:0;
-    $('#view-analytics').innerHTML=pageHead('Аналитика','Фактическая динамика по доходам, задачам, привычкам, обучению и достижениям.',`<button class="button button-soft" data-action="export-csv">↓ Экспорт CSV</button>`)+
+    $('#view-analytics').innerHTML=pageHead('Аналитика','Фактическая динамика по доходам, задачам, обучению и достижениям.',`<button class="button button-soft" data-action="export-csv">↓ Экспорт CSV</button>`)+
       `<div class="grid grid-4" style="margin-bottom:14px">${metric('ЧИСТЫЙ БАЛАНС',money(f.net),'Свободные деньги + накопления','₽')}${metric('ЗАДАЧИ',`${done}/${total}`,`${percent(done,total)}% выполнено`,'✓')}${metric('XP И УРОВЕНЬ',`${lv.xp} XP`,`Уровень ${lv.level}`,'✧')}${metric('ДОСТИЖЕНИЯ',`${unlocked.length}/${ach.length}`,'Открытые награды','🏆')}</div>
-      <div class="grid layout-main-side"><section class="panel"><div class="panel-head"><div><h3 class="panel-title">Доходы и расходы по месяцам</h3><p class="panel-note">2027 год · суммы по записанным операциям</p></div></div><div class="analytics-bars">${months.map(m=>`<div class="analytics-month"><div class="analytics-bars-inner"><span class="analytics-income" style="height:${Math.max(2,m.income/max*100)}%" title="Доход ${money(m.income)}"></span><span class="analytics-expense" style="height:${Math.max(2,m.expense/max*100)}%" title="Расход ${money(m.expense)}"></span></div><small>${m.name}</small></div>`).join('')}</div><div class="legend-row"><span><i class="legend-income"></i> Доход</span><span><i class="legend-expense"></i> Расход</span></div></section>
-      <section class="panel"><h3 class="panel-title">Фриланс: эффективность</h3><div class="list-row"><span class="muted small">Клиенты</span><strong>${state.clients.length}</strong></div><div class="list-row"><span class="muted small">Проекты всего</span><strong>${state.projects.length}</strong></div><div class="list-row"><span class="muted small">Завершено</span><strong>${state.projects.filter(p=>p.status==='done').length}</strong></div><div class="list-row"><span class="muted small">Средний бюджет заказа</span><strong>${money(avgCheck)}</strong></div><div class="list-row"><span class="muted small">Время фокуса</span><strong>${(state.timeEntries.reduce((s,x)=>s+number(x.minutes),0)/60).toFixed(1)} ч</strong></div></section></div>
-      <div class="grid grid-2" style="margin-top:14px"><section class="panel"><h3 class="panel-title">Доход по услугам</h3>${Object.entries(serviceTotals).map(([k,v])=>`<div class="list-row"><span class="small">${esc(k)}</span><strong>${money(v)}</strong></div>`).join('')||'<div class="empty">Добавь услуги в карточки проектов, чтобы увидеть распределение.</div>'}</section><section class="panel"><h3 class="panel-title">Личные показатели</h3><div class="list-row"><span class="small muted">Книг прочитано</span><strong>${state.books.filter(b=>b.status==='completed').length}/30</strong></div><div class="list-row"><span class="small muted">Занятий на гитаре</span><strong>${state.guitarSessions.length}</strong></div><div class="list-row"><span class="small muted">Тренировок</span><strong>${state.workouts.length}</strong></div><div class="list-row"><span class="small muted">Выпущенных треков</span><strong>${countReleasedTracks()}/3</strong></div><div class="list-row"><span class="small muted">Привычки за 7 дней</span><strong>${habitRate(7).pct}%</strong></div></section></div>
+      <div class="grid layout-main-side"><section class="panel"><div class="panel-head"><div><h3 class="panel-title">Доходы и расходы по месяцам</h3><p class="panel-note">${year} год · суммы по записанным операциям</p></div></div><div class="analytics-bars">${months.map(m=>`<div class="analytics-month"><div class="analytics-bars-inner"><span class="analytics-income" style="height:${Math.max(2,m.income/max*100)}%" title="Доход ${money(m.income)}"></span><span class="analytics-expense" style="height:${Math.max(2,m.expense/max*100)}%" title="Расход ${money(m.expense)}"></span></div><small>${m.name}</small></div>`).join('')}</div><div class="legend-row"><span><i class="legend-income"></i> Доход</span><span><i class="legend-expense"></i> Расход</span></div></section>
+      <section class="panel"><h3 class="panel-title">Фриланс: эффективность</h3><div class="list-row"><span class="muted small">Клиенты</span><strong>${state.clients.length}</strong></div><div class="list-row"><span class="muted small">Проекты всего</span><strong>${state.projects.length}</strong></div><div class="list-row"><span class="muted small">Завершено</span><strong>${state.projects.filter(p=>p.status==='done').length}</strong></div><div class="list-row"><span class="muted small">Средний бюджет заказа</span><strong>${money(avgCheck)}</strong></div><div class="list-row"><span class="muted small">Учтённое время по заказам</span><strong>${(state.timeEntries.reduce((s,x)=>s+number(x.minutes),0)/60).toFixed(1)} ч</strong></div></section></div>
+      <div class="grid grid-2" style="margin-top:14px"><section class="panel"><h3 class="panel-title">Доход по услугам</h3>${Object.entries(serviceTotals).map(([k,v])=>`<div class="list-row"><span class="small">${esc(k)}</span><strong>${money(v)}</strong></div>`).join('')||'<div class="empty">Добавь услуги в карточки проектов, чтобы увидеть распределение.</div>'}</section><section class="panel"><h3 class="panel-title">Личные показатели</h3><div class="list-row"><span class="small muted">Книг прочитано</span><strong>${state.books.filter(b=>b.status==='completed').length}/30</strong></div><div class="list-row"><span class="small muted">Занятий на гитаре</span><strong>${state.guitarSessions.length}</strong></div><div class="list-row"><span class="small muted">Тренировок</span><strong>${state.workouts.length}</strong></div><div class="list-row"><span class="small muted">Выпущенных треков</span><strong>${countReleasedTracks()}/3</strong></div></section></div>
       <section class="panel" style="margin-top:14px"><div class="panel-head"><div><h3 class="panel-title">Достижения</h3><p class="panel-note">Открывай награды за реальные результаты</p></div><span class="tag green">${unlocked.length} открыто</span></div><div class="achievement-grid">${ach.map(a=>`<div class="achievement ${a[3]?'unlocked':''}"><span>${a[3]?'🏆':'◇'}</span><strong>${esc(a[1])}</strong><small>${esc(a[2])}</small></div>`).join('')}</div></section>`;
   }
   function renderCRMExtras(){
@@ -520,21 +539,17 @@
     });
   }
   function exportCSV(){const rows=[['Дата','Тип','Категория','Сумма','Комментарий'],...state.transactions.map(t=>[t.date,t.type,t.category,t.amount,t.note||''])];const csv='\ufeff'+rows.map(r=>r.map(x=>'"'+String(x??'').replace(/"/g,'""')+'"').join(';')).join('\n');const blob=new Blob([csv],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='мой-2027-финансы.csv';a.click();URL.revokeObjectURL(url);toast('CSV выгружен');}
-  function exportICS(){const entries=state.tasks.filter(t=>!t.done&&t.date).map(t=>`BEGIN:VEVENT\nUID:${t.id}@my2027\nDTSTAMP:${new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,'')}\nDTSTART;VALUE=DATE:${t.date.replaceAll('-','')}\nSUMMARY:${String(t.title).replace(/[\\,;]/g,' ')}\nEND:VEVENT`).join('\n');const content=`BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//MY2027//RU\nCALSCALE:GREGORIAN\n${entries}\nEND:VCALENDAR`;const blob=new Blob([content],{type:'text/calendar'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='мой-2027-задачи.ics';a.click();URL.revokeObjectURL(url);toast('Файл календаря скачан');}
-  function renderSettingsExtras(){const el=$('#view-settings');if(!el)return;el.insertAdjacentHTML('beforeend',`<section class="panel" style="margin-top:14px"><h3 class="panel-title">Продуктивность и уведомления</h3><p class="panel-note">Настрой вместимость дня и интервалы фокус-сессий.</p><form id="productivityForm"><div class="field-grid"><div class="field"><label>Доступное время в день, минут</label><input name="dailyCapacityMinutes" type="number" min="30" max="720" value="${number(state.settings.dailyCapacityMinutes)||150}"></div><div class="field"><label>Фокус-сессия, минут</label><input name="pomodoroWork" type="number" min="5" max="90" value="${number(state.settings.pomodoroWork)||25}"></div><div class="field"><label>Перерыв, минут</label><input name="pomodoroBreak" type="number" min="1" max="30" value="${number(state.settings.pomodoroBreak)||5}"></div></div><div class="btn-row" style="margin-top:12px"><button class="button button-primary" type="submit">Сохранить параметры</button><button class="button button-soft" type="button" data-action="enable-notifications">Включить уведомления</button><button class="button button-soft" type="button" data-action="export-ics">Экспорт задач в календарь (.ics)</button></div></form><p class="muted tiny">Напоминания проверяются при открытом приложении и при запуске. Для гарантированных push-уведомлений, когда приложение закрыто, потребуется отдельный push-сервис.</p></section>`);$('#productivityForm')?.addEventListener('submit',e=>{e.preventDefault();const fd=new FormData(e.currentTarget);state.settings.dailyCapacityMinutes=Math.max(30,number(fd.get('dailyCapacityMinutes')));state.settings.pomodoroWork=Math.max(5,number(fd.get('pomodoroWork')));state.settings.pomodoroBreak=Math.max(1,number(fd.get('pomodoroBreak')));saveState();renderSettings();toast('Параметры продуктивности сохранены');});}
-  function renderPlannerExtras(){const el=$('#view-planner');if(!el)return;const ws=weekTasksSummary(activeWeek),capacity=number(state.settings.dailyCapacityMinutes)||150,over=[];for(let i=0;i<7;i++){const d=dateKey(addDays(fromKey(activeWeek),i)),mins=ws.tasks.filter(t=>t.date===d).reduce((s,t)=>s+number(t.duration),0);if(mins>capacity)over.push(`${DAY_SHORT[i]} — ${mins} мин`);}el.insertAdjacentHTML('beforeend',`<div class="panel" style="margin-top:14px"><div class="between"><div><h3 class="panel-title">Баланс нагрузки</h3><p class="panel-note">Лимит ${capacity} минут в день</p></div><button class="button button-soft button-small" data-nav="calendar">Открыть календарь →</button></div>${over.length?`<div class="callout" style="margin-top:10px">Перегружены дни: ${over.map(esc).join(', ')}. Перенеси часть задач, чтобы оставить резерв.</div>`:'<div class="callout callout-green" style="margin-top:10px">План не превышает дневной лимит времени. Оставь небольшой резерв на непредвиденные дела.</div>'}</div>`);}
+  function renderPlannerExtras(){const el=$('#view-planner');if(!el)return;const ws=weekTasksSummary(activeWeek),capacity=number(state.settings.dailyCapacityMinutes)||150,over=[];for(let i=0;i<7;i++){const d=dateKey(addDays(fromKey(activeWeek),i)),mins=ws.tasks.filter(t=>t.date===d).reduce((s,t)=>s+number(t.duration),0);if(mins>capacity)over.push(`${DAY_SHORT[i]} — ${mins} мин`);}el.insertAdjacentHTML('beforeend',`<div class="panel" style="margin-top:14px"><div class="between"><div><h3 class="panel-title">Баланс нагрузки</h3><p class="panel-note">Лимит ${capacity} минут в день</p></div></div>${over.length?`<div class="callout" style="margin-top:10px">Перегружены дни: ${over.map(esc).join(', ')}. Перенеси часть задач, чтобы оставить резерв.</div>`:'<div class="callout callout-green" style="margin-top:10px">План не превышает дневной лимит времени. Оставь небольшой резерв на непредвиденные дела.</div>'}</div>`);}
   function renderCustomGoalsExtras(){const el=$('#view-goals');if(!el)return;const list=state.customGoals||[];el.insertAdjacentHTML('beforeend',`<section class="panel" style="margin-top:14px"><div class="panel-head"><div><h3 class="panel-title">Личные цели</h3><p class="panel-note">Дополнительные измеримые цели, которые ты создаёшь сам</p></div><button class="button button-primary button-small" data-action="add-custom-goal">＋ Добавить</button></div>${list.length?list.map(x=>`<div class="custom-goal-row"><div><strong>${esc(x.icon||'◎')} ${esc(x.title)}</strong><p>${esc(x.description||'')}</p><div class="progress"><span style="width:${percent(x.current,x.target)}%"></span></div><small>${number(x.current)} / ${number(x.target)} ${esc(x.unit||'')}</small></div><div class="table-actions"><button class="icon-action" data-action="edit-custom-goal" data-id="${esc(x.id)}">···</button><button class="icon-action" data-action="delete-goal" data-id="${esc(x.id)}">×</button></div></div>`).join(''):'<div class="empty">Создай личную цель: накопить на обучение, подготовить портфолио или освоить новый навык.</div>'}</section>`);}
   function renderDashboardExtras(){
     const el=$('#view-dashboard');if(!el)return;
-    const lv=getLevel(),today=dateKey(new Date()),pending=state.tasks.filter(t=>t.date===today&&!t.done),late=state.tasks.filter(t=>t.date<today&&!t.done),ws=weekTasksSummary(activeWeek);
+    const lv=getLevel(),today=dateKey(new Date()),pending=state.tasks.filter(t=>t.date===today&&!t.done),late=state.tasks.filter(t=>t.date<today&&!t.done),ws=weekTasksSummary(activeWeek),week=totalsForWeek(activeWeek);
     const notice=late.length?`${late.length} просроченных задач требуют пересмотра.`:pending.length?`На сегодня запланировано ${pending.length} незавершённых задач.`:'На сегодня нет незавершённых задач. Можно заняться важным проектом или восстановиться.';
-    el.insertAdjacentHTML('beforeend',`<div class="grid grid-2" style="margin-top:14px"><section class="panel"><div class="panel-head"><div><h3 class="panel-title">Твой уровень и достижения</h3><p class="panel-note">Опыт за выполненные действия и реальные результаты</p></div><span class="tag green">Уровень ${lv.level}</span></div><div class="between"><strong class="money-large">${lv.xp} XP</strong><span class="muted tiny">Ещё ${lv.next} XP до следующего уровня</span></div><div class="progress" style="margin-top:10px"><span style="width:${lv.within/300*100}%"></span></div><div class="btn-row" style="margin-top:12px"><button class="button button-soft button-small" data-nav="analytics">Все достижения →</button><button class="button button-soft button-small" data-nav="focus">Режим фокуса →</button></div></section><section class="panel"><div class="panel-head"><div><h3 class="panel-title">Состояние плана</h3><p class="panel-note">Сводка без автоматических рекомендаций</p></div><span class="tag">${ws.pct}% недели</span></div><div class="insight-inline"><strong>Сегодня</strong><p>${esc(notice)}</p></div><div class="list-row"><span class="muted small">Задач выполнено за неделю</span><strong>${ws.done}/${ws.tasks.length}</strong></div><div class="list-row"><span class="muted small">Привычки за 7 дней</span><strong>${habitRate(7).pct}%</strong></div><div class="btn-row" style="margin-top:10px"><button class="button button-soft button-small" data-nav="planner">Открыть план →</button><button class="button button-soft button-small" data-nav="habits">Привычки →</button></div></section></div>`);
+    el.insertAdjacentHTML('beforeend',`<div class="grid grid-2" style="margin-top:14px"><section class="panel"><div class="panel-head"><div><h3 class="panel-title">Твой уровень и достижения</h3><p class="panel-note">Опыт за выполненные действия и реальные результаты</p></div><span class="tag green">Уровень ${lv.level}</span></div><div class="between"><strong class="money-large">${lv.xp} XP</strong><span class="muted tiny">Ещё ${lv.next} XP до следующего уровня</span></div><div class="progress" style="margin-top:10px"><span style="width:${lv.within/300*100}%"></span></div><div class="btn-row" style="margin-top:12px"><button class="button button-soft button-small" data-nav="analytics">Все достижения →</button></div></section><section class="panel"><div class="panel-head"><div><h3 class="panel-title">Состояние плана</h3><p class="panel-note">Сводка выбранной недели</p></div><span class="tag">${ws.pct}% недели</span></div><div class="insight-inline"><strong>Сегодня</strong><p>${esc(notice)}</p></div><div class="list-row"><span class="muted small">Задач выполнено за неделю</span><strong>${ws.done}/${ws.tasks.length}</strong></div><div class="list-row"><span class="muted small">Доход за неделю</span><strong>${money(week.income)}</strong></div><div class="list-row"><span class="muted small">Тренировок за неделю</span><strong>${week.workouts}</strong></div><div class="btn-row" style="margin-top:10px"><button class="button button-soft button-small" data-nav="planner">Открыть план →</button><button class="button button-soft button-small" data-nav="finance">Финансы →</button></div></section></div>`);
   }
   function openExtendedModal(type,data={}){let title='',desc='',inner='';const isEdit=!!data.id;const form=x=>`<form id="modalForm"><div class="field-grid">${x}</div><div class="modal-actions"><button class="button button-soft" type="button" data-action="close-modal">Отмена</button><button class="button button-primary" type="submit">Сохранить</button></div></form>`;
     if(type==='client'){title=isEdit?'Изменить клиента':'Новый клиент';desc='Контактная карточка для CRM.';inner=form(field('Имя / название','name',data.name||'')+field('Компания','company',data.company||'')+field('Email','email',data.email||'','email')+field('Телефон / мессенджер','phone',data.phone||'')+field('Источник','source',data.source||'','select',{options:['','Биржа фриланса','Telegram','VK','Сайт / портфолио','Знакомые','Повторный клиент','Другое'].map(x=>({value:x,label:x||'Не указан'}))})+field('Потенциальный бюджет, ₽','potential',data.potential||0,'number')+field('Следующий контакт','nextContact',data.nextContact||'','date')+field('Заметки','notes',data.notes||'','textarea',{full:true}));}
     else if(type==='invoice'){title=isEdit?'Изменить счёт':'Новый счёт';desc='Оплату можно одним нажатием перенести в финансовые операции.';inner=form(field('Название / назначение','title',data.title||'Услуга')+field('Клиент','clientId',data.clientId||'','select',{options:[{value:'',label:'Не выбран'},...state.clients.map(c=>({value:c.id,label:c.name}))]})+field('Проект','projectId',data.projectId||'','select',{options:[{value:'',label:'Не выбран'},...state.projects.map(p=>({value:p.id,label:p.title}))]})+field('Сумма, ₽','amount',data.amount||0,'number')+field('Дата выставления','issueDate',data.issueDate||dateKey(new Date()),'date')+field('Срок оплаты','dueDate',data.dueDate||dateKey(addDays(new Date(),7)),'date')+field('Статус','status',data.status||'draft','select',{options:[{value:'draft',label:'Черновик'},{value:'sent',label:'Отправлен'},...(data.status==='paid'?[{value:'paid',label:'Оплачен'}]:[])]})+field('Комментарий','note',data.note||'','textarea',{full:true}));}
-    else if(type==='habit'){title=isEdit?'Изменить привычку':'Новая привычка';desc='Выбери измеримую цель, которую реально выполнять регулярно.';inner=form(field('Название','title',data.title||'')+field('Целевое значение','target',data.target||1,'number')+field('Единица','unit',data.unit||'раз')+field('Тип','kind',data.kind||'count','select',{options:[{value:'count',label:'Количество'},{value:'minutes',label:'Минуты'},{value:'pages',label:'Страницы'}]}));}
-    else if(type==='habit-log'){const habit=state.habits.find(h=>h.id===data.habitId);if(!habit)return toast('Привычка не найдена');title=data.id?'Изменить запись':'Записать привычку';desc=`${habit.title}: цель ${number(habit.target)} ${habit.unit||'раз'}. Укажи фактическое значение за день.`;inner=form(field('Дата','date',data.date||dateKey(new Date()),'date')+field(`Фактическое значение (${habit.unit||'раз'})`,'value',data.value??(data.targetValue??habit.target),'number',{attrs:'min=0 step=0.1 inputmode=decimal'})+field('Заметка (необязательно)','note',data.note||'','textarea',{full:true}));}
     else if(type==='custom-goal'){title=isEdit?'Изменить личную цель':'Новая личная цель';desc='Добавь личный измеримый ориентир к семи основным целям.';inner=form(field('Название','title',data.title||'')+field('Описание','description',data.description||'')+field('Текущее значение','current',data.current||0,'number')+field('Целевое значение','target',data.target||1,'number')+field('Единица измерения','unit',data.unit||'шагов')+field('Иконка (эмодзи)','icon',data.icon||'◎'));}
     else if(type==='portfolio'){title=isEdit?'Изменить работу':'Добавить работу в портфолио';desc='Сохрани ссылку на результат, чтобы использовать его в предложениях клиентам.';inner=form(field('Название работы','title',data.title||'')+field('Направление','service',data.service||'3D-моделирование','select',{options:['3D-моделирование','Дизайн / UI/UX','Видеомонтаж','Другое'].map(x=>({value:x,label:x}))})+field('Ссылка на работу','url',data.url||'','url')+field('Ссылка на превью (необязательно)','imageUrl',data.imageUrl||'','url')+field('Дата','date',data.date||dateKey(new Date()),'date')+field('Описание','description',data.description||'','textarea',{full:true}));}
     else if(type==='budget'){title=isEdit?'Изменить бюджет':'Лимит расходов';desc='Задай месячный лимит для категории расходов.';inner=form(field('Категория','category',data.category||'Еда')+field('Лимит в месяц, ₽','monthlyLimit',data.monthlyLimit||0,'number'));}
@@ -543,40 +558,25 @@
     $('#modalCard').innerHTML=`<div class="modal-head"><div><h2 class="modal-title" id="modalTitle">${title}</h2><p class="modal-desc">${desc}</p></div><button class="modal-close" type="button" data-action="close-modal" aria-label="Закрыть">✕</button></div>${inner}`;$('#modalLayer').classList.add('show');$('#modalLayer').setAttribute('aria-hidden','false');document.body.classList.add('modal-open');const frm=$('#modalForm');frm?.addEventListener('submit',e=>{e.preventDefault();const fd=new FormData(frm),v=k=>String(fd.get(k)||'').trim(),n=k=>Math.max(0,number(fd.get(k)));
       if(type==='client'){if(!v('name'))return toast('Укажи имя клиента');const x={id:data.id||uid(),name:v('name'),company:v('company'),email:v('email'),phone:v('phone'),source:v('source'),potential:n('potential'),nextContact:v('nextContact'),notes:v('notes')};const i=state.clients.findIndex(z=>z.id===x.id);if(i>=0)state.clients[i]=x;else state.clients.unshift(x);}
       if(type==='invoice'){if(n('amount')<=0)return toast('Укажи сумму счёта');const previous=state.invoices.find(z=>z.id===data.id);const x={id:data.id||uid(),title:v('title'),clientId:v('clientId'),projectId:v('projectId'),amount:n('amount'),issueDate:v('issueDate'),dueDate:v('dueDate'),status:v('status'),note:v('note')};if(previous?.status==='paid'){x.status='paid';const paidTx=state.transactions.find(t=>t.invoiceId===x.id);if(paidTx){const oldProject=state.projects.find(z=>z.id===paidTx.projectId);if(oldProject)oldProject.paid=Math.max(0,number(oldProject.paid)-number(paidTx.amount));paidTx.amount=x.amount;paidTx.projectId=x.projectId||'';paidTx.note=`Счёт: ${x.title}`;const newProject=state.projects.find(z=>z.id===paidTx.projectId);if(newProject)newProject.paid=number(newProject.paid)+number(paidTx.amount);}}const i=state.invoices.findIndex(z=>z.id===x.id);if(i>=0)state.invoices[i]=x;else state.invoices.unshift(x);}
-      if(type==='habit'){const h={id:data.id||uid(),title:v('title'),target:n('target'),unit:v('unit'),kind:v('kind')};if(!h.title||h.target<=0)return toast('Заполни название и цель');const i=state.habits.findIndex(z=>z.id===h.id);if(i>=0)state.habits[i]=h;else state.habits.push(h);}
-      if(type==='habit-log'){
-        const habit=state.habits.find(h=>h.id===data.habitId);if(!habit)return toast('Привычка не найдена');
-        const date=v('date');if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return toast('Укажи корректную дату');
-        const value=n('value');
-        const edited=data.id?state.habitLogs.find(x=>x.id===data.id):null;
-        const sameDay=state.habitLogs.find(x=>x.habitId===habit.id&&x.date===date&&x.id!==edited?.id);
-        if(value<=0){if(edited)state.habitLogs=state.habitLogs.filter(x=>x.id!==edited.id);else if(sameDay)state.habitLogs=state.habitLogs.filter(x=>x.id!==sameDay.id);}
-        else if(edited&&sameDay){return toast('На выбранную дату уже есть запись. Выбери другую дату или исправь существующую запись.');}
-        else if(edited){edited.date=date;edited.value=value;edited.note=v('note');}
-        else if(sameDay){sameDay.value=value;sameDay.note=v('note');}
-        else state.habitLogs.unshift({id:uid(),habitId:habit.id,date,value,note:v('note')});
-        normalizeHabitLogs();
-        habitWeek=dateKey(mondayOf(fromKey(date)));
-      }
+
       if(type==='custom-goal'){const x={id:data.id||uid(),title:v('title'),description:v('description'),current:n('current'),target:n('target'),unit:v('unit'),icon:v('icon')||'◎'};if(!x.title||x.target<=0)return toast('Укажи название и целевое значение');const i=state.customGoals.findIndex(z=>z.id===x.id);if(i>=0)state.customGoals[i]=x;else state.customGoals.push(x);}
       if(type==='portfolio'){if(!v('title'))return toast('Укажи название работы');const x={id:data.id||uid(),title:v('title'),service:v('service'),url:v('url'),imageUrl:v('imageUrl'),date:v('date'),description:v('description')};const i=state.portfolio.findIndex(z=>z.id===x.id);if(i>=0)state.portfolio[i]=x;else state.portfolio.unshift(x);}
       if(type==='budget'){if(!v('category')||n('monthlyLimit')<=0)return toast('Укажи категорию и лимит');const x={id:data.id||uid(),category:v('category'),monthlyLimit:n('monthlyLimit')};const i=state.budgets.findIndex(z=>z.id===x.id);if(i>=0)state.budgets[i]=x;else state.budgets.push(x);}
       if(type==='time-entry'){const mins=n('minutes');if(mins<=0)return toast('Укажи время больше нуля');const p=state.projects.find(x=>x.id===v('projectId'));state.timeEntries.unshift({id:uid(),title:v('title'),date:v('date'),minutes:mins,projectId:v('projectId'),note:v('note')});if(p)p.actualMinutes=number(p.actualMinutes)+mins;}
-      saveState();closeModal();if(activeView==='habits')renderHabits();else renderView(activeView);toast(type==='habit-log'?'Запись привычки сохранена':'Запись сохранена');});
+      saveState();closeModal();renderView(activeView);toast('Запись сохранена');});
   }
   async function enableNotifications(){if(!('Notification'in window))return toast('Браузер не поддерживает уведомления');const permission=await Notification.requestPermission();if(permission!=='granted')return toast('Разрешение на уведомления не выдано');toast('Уведомления разрешены');checkNotifications();}
   function checkNotifications(){if(!('Notification'in window)||Notification.permission!=='granted')return;const today=dateKey(new Date()),key='my2027_notified_'+today;if(localStorage.getItem(key))return;const due=state.tasks.filter(t=>t.date===today&&!t.done).length;if(due){new Notification('Мой 2027',{body:`На сегодня запланировано ${due} незавершённых задач.`});localStorage.setItem(key,'1');}}
-  // ===== END LIFE OS 3.4 =====
+  // ===== END LIFE OS 3.6 =====
 
   function renderView(view) {
-    const fn={dashboard:renderDashboard,goals:renderGoals,planner:renderPlanner,freelance:renderFreelance,finance:renderFinance,growth:renderGrowth,sport:renderSport,music:renderMusic,reviews:renderReviews,settings:renderSettings,focus:renderFocus,calendar:renderCalendar,habits:renderHabits,analytics:renderAnalytics}[view];
+    const fn={dashboard:renderDashboard,goals:renderGoals,planner:renderPlanner,freelance:renderFreelance,finance:renderFinance,growth:renderGrowth,sport:renderSport,music:renderMusic,reviews:renderReviews,settings:renderSettings,analytics:renderAnalytics}[view];
     if(fn) fn();
     if(view==='dashboard')renderDashboardExtras();
     if(view==='planner')renderPlannerExtras();
     if(view==='goals')renderCustomGoalsExtras();
     if(view==='freelance')renderCRMExtras();
     if(view==='finance')renderFinanceExtras();
-    if(view==='settings')renderSettingsExtras();
   }
 
   function field(label,name,value='',type='text',opts={}) {
@@ -659,6 +659,7 @@
       if(t==='save' && amount>Math.max(0,financeTotals().freeCash)){state.transactions=originalTransactions;return toast('Недостаточно свободных денег для такого перевода. Сначала учти доход или уменьши сумму.');}
       if(oldTx?.type==='income'&&oldTx.projectId){const oldProject=state.projects.find(p=>p.id===oldTx.projectId);if(oldProject)oldProject.paid=Math.max(0,number(oldProject.paid)-number(oldTx.amount));}
       state.transactions=[tx,...transactionsWithoutOld];
+      financeChartYear=Number(String(tx.date||'').slice(0,4))||2027;
       if(tx.projectId&&t==='income'){const p=state.projects.find(p=>p.id===tx.projectId);if(p)p.paid=number(p.paid)+amount;}
     } else if(type==='book') {
       if(!v('title'))return toast('Введи название книги');
@@ -693,12 +694,13 @@
       if(!data.settings&&data.finance&&data.weeks){if(!confirm('Это резервная копия предыдущей версии. Перенести доступные настройки и прогресс?'))return;state=migrateLegacy(data);saveState();setView(activeView);toast('Данные предыдущей версии перенесены');return;}
       if(!data.settings||!Array.isArray(data.transactions)||!Array.isArray(data.tasks))throw new Error('Файл не похож на резервную копию Мой 2027');
       if(!confirm('Импорт заменит текущие данные на устройстве. Продолжить?'))return;
-      const base=defaultState();state={...base,...data,profile:{...base.profile,...data.profile},settings:{...base.settings,...data.settings},funds:{...base.funds,...data.funds},tasks:Array.isArray(data.tasks)?data.tasks:[],projects:Array.isArray(data.projects)?data.projects:[],transactions:Array.isArray(data.transactions)?data.transactions:[],books:Array.isArray(data.books)?data.books:[],readingLogs:Array.isArray(data.readingLogs)?data.readingLogs:[],guitarSongs:Array.isArray(data.guitarSongs)?data.guitarSongs:[],guitarSessions:Array.isArray(data.guitarSessions)?data.guitarSessions:[],workouts:Array.isArray(data.workouts)?data.workouts:[],tracks:Array.isArray(data.tracks)?data.tracks:[],reviews:data.reviews||{},deletedSeedTasks:Array.isArray(data.deletedSeedTasks)?data.deletedSeedTasks:[],hiddenGoals:Array.isArray(data.hiddenGoals)?data.hiddenGoals:[],clients:Array.isArray(data.clients)?data.clients:[],invoices:Array.isArray(data.invoices)?data.invoices:[],portfolio:Array.isArray(data.portfolio)?data.portfolio:[],budgets:Array.isArray(data.budgets)?data.budgets:[],customGoals:Array.isArray(data.customGoals)?data.customGoals:[],habits:Array.isArray(data.habits)?data.habits:base.habits,habitLogs:Array.isArray(data.habitLogs)?data.habitLogs:[],timeEntries:Array.isArray(data.timeEntries)?data.timeEntries:[]};normalizeHabitLogs();delete state.settings.supabaseUrl;delete state.settings.supabaseAnonKey;delete state.coachHistory;saveState();setView(activeView);toast('Данные восстановлены');
+      const base=defaultState();state={...base,...data,profile:{...base.profile,...data.profile},settings:{...base.settings,...data.settings},funds:{...base.funds,...data.funds},tasks:Array.isArray(data.tasks)?data.tasks:[],projects:Array.isArray(data.projects)?data.projects:[],transactions:Array.isArray(data.transactions)?data.transactions:[],books:Array.isArray(data.books)?data.books:[],readingLogs:Array.isArray(data.readingLogs)?data.readingLogs:[],guitarSongs:Array.isArray(data.guitarSongs)?data.guitarSongs:[],guitarSessions:Array.isArray(data.guitarSessions)?data.guitarSessions:[],workouts:normalizeWorkouts(data.workouts),tracks:Array.isArray(data.tracks)?data.tracks:[],reviews:data.reviews||{},deletedSeedTasks:Array.isArray(data.deletedSeedTasks)?data.deletedSeedTasks:[],hiddenGoals:Array.isArray(data.hiddenGoals)?data.hiddenGoals:[],clients:Array.isArray(data.clients)?data.clients:[],invoices:Array.isArray(data.invoices)?data.invoices:[],portfolio:Array.isArray(data.portfolio)?data.portfolio:[],budgets:Array.isArray(data.budgets)?data.budgets:[],customGoals:Array.isArray(data.customGoals)?data.customGoals:[],timeEntries:Array.isArray(data.timeEntries)?data.timeEntries:[]};delete state.settings.supabaseUrl;delete state.settings.supabaseAnonKey;delete state.settings.activeTimer;delete state.settings.pomodoroWork;delete state.settings.pomodoroBreak;delete state.coachHistory;delete state.habits;delete state.habitLogs;saveState();setView(activeView);toast('Данные восстановлены');
     } catch(e){alert(`Не удалось импортировать файл: ${e.message}`)}
   }
   function changeWeek(delta) { activeWeek=dateKey(addDays(fromKey(activeWeek),7*delta));ensureWeek(activeWeek);renderView(activeView); }
   function action(el) {
     const a=el.dataset.action,id=el.dataset.id;
+    if(a==='confirm-delete-workout')return removeWorkout(id);
     if(a==='add-portfolio')return openExtendedModal('portfolio');
     if(a==='edit-portfolio'){const x=state.portfolio.find(z=>z.id===id);if(x)return openExtendedModal('portfolio',x);}
     if(a==='delete-portfolio'){if(confirm('Удалить работу из портфолио?')){state.portfolio=state.portfolio.filter(x=>x.id!==id);saveState();renderFreelance();toast('Работа удалена');}return;}
@@ -711,33 +713,12 @@
     if(a==='add-invoice')return openExtendedModal('invoice');
     if(a==='edit-invoice'){const x=state.invoices.find(z=>z.id===id);if(x)return openExtendedModal('invoice',x);}
     if(a==='delete-invoice'){if(confirm('Удалить этот счёт? Финансовые операции не изменятся.')){state.invoices=state.invoices.filter(x=>x.id!==id);saveState();renderFreelance();toast('Счёт удалён');}return;}
-    if(a==='pay-invoice'){const inv=state.invoices.find(x=>x.id===id);if(!inv||inv.status==='paid')return;if(!confirm(`Отметить счёт «${inv.title}» как оплаченный и добавить доход ${money(inv.amount)}?`))return;inv.status='paid';const tx={id:uid(),type:'income',amount:number(inv.amount),date:dateKey(new Date()),category:'Оплата счёта',projectId:inv.projectId||'',note:`Счёт: ${inv.title}`,invoiceId:inv.id,createdAt:new Date().toISOString()};state.transactions.unshift(tx);const p=state.projects.find(x=>x.id===inv.projectId);if(p)p.paid=number(p.paid)+number(inv.amount);saveState();renderFreelance();toast('Оплата добавлена в доходы');return;}
-    if(a==='add-habit')return openExtendedModal('habit');
-    if(a==='edit-habit'){const x=state.habits.find(z=>z.id===id);if(x)return openExtendedModal('habit',x);}
-    if(a==='delete-habit'){if(confirm('Удалить привычку и её отметки?')){state.habits=state.habits.filter(x=>x.id!==id);state.habitLogs=state.habitLogs.filter(x=>x.habitId!==id);saveState();renderHabits();toast('Привычка удалена');}return;}
-    if(a==='record-habit')return openExtendedModal('habit-log',{habitId:id,date:el.dataset.date,...(logHabit(id,el.dataset.date)||{})});
-    if(a==='edit-habit-log'){const log=state.habitLogs.find(x=>x.id===id);if(log)return openExtendedModal('habit-log',{...log,habitId:log.habitId});return;}
-    if(a==='delete-habit-log'){if(confirm('Удалить эту запись привычки?')){state.habitLogs=state.habitLogs.filter(x=>x.id!==id);saveState();renderHabits();toast('Запись удалена');}return;}
+    if(a==='pay-invoice'){const inv=state.invoices.find(x=>x.id===id);if(!inv||inv.status==='paid')return;if(!confirm(`Отметить счёт «${inv.title}» как оплаченный и добавить доход ${money(inv.amount)}?`))return;inv.status='paid';const tx={id:uid(),type:'income',amount:number(inv.amount),date:dateKey(new Date()),category:'Оплата счёта',projectId:inv.projectId||'',note:`Счёт: ${inv.title}`,invoiceId:inv.id,createdAt:new Date().toISOString()};state.transactions.unshift(tx);financeChartYear=Number(tx.date.slice(0,4))||2027;const p=state.projects.find(x=>x.id===inv.projectId);if(p)p.paid=number(p.paid)+number(inv.amount);saveState();renderFreelance();toast('Оплата добавлена в доходы');return;}
     if(a==='delete-reading-log'){const log=state.readingLogs.find(x=>x.id===id);if(log&&confirm('Удалить запись чтения и вычесть её страницы из книги?')){const book=state.books.find(x=>x.id===log.bookId);if(book){book.pagesRead=Math.max(0,number(book.pagesRead)-number(log.pages));if(book.pagesTotal&&book.pagesRead<book.pagesTotal&&book.status==='completed')book.status=book.pagesRead>0?'reading':'planned';}state.readingLogs=state.readingLogs.filter(x=>x.id!==id);saveState();renderGrowth();toast('Запись чтения удалена');}return;}
     if(a==='delete-guitar-session'){if(confirm('Удалить это занятие на гитаре?')){state.guitarSessions=state.guitarSessions.filter(x=>x.id!==id);saveState();renderGrowth();toast('Занятие удалено');}return;}
-    if(a==='delete-time-entry'){const entry=state.timeEntries.find(x=>x.id===id);if(entry&&confirm('Удалить эту рабочую сессию?')){const project=state.projects.find(x=>x.id===entry.projectId);if(project)project.actualMinutes=Math.max(0,number(project.actualMinutes)-number(entry.minutes));state.timeEntries=state.timeEntries.filter(x=>x.id!==id);saveState();renderFocus();toast('Рабочая сессия удалена');}return;}
-    if(a==='habit-prev'){habitWeek=dateKey(addDays(fromKey(habitWeek),-7));return renderHabits();}
-    if(a==='habit-next'){habitWeek=dateKey(addDays(fromKey(habitWeek),7));return renderHabits();}
-    if(a==='habit-current'){habitWeek=dateKey(mondayOf(new Date()));return renderHabits();}
     if(a==='add-custom-goal')return openExtendedModal('custom-goal');
     if(a==='edit-custom-goal'){const x=state.customGoals.find(z=>z.id===id);if(x)return openExtendedModal('custom-goal',x);}
-    if(a==='focus-start')return startFocus();
-    if(a==='focus-stop')return stopFocus();
-    if(a==='start-task-timer')return startFocus(id);
-    if(a==='toggle-focus-task'){const t=state.tasks.find(x=>x.id===id);if(t){const today=dateKey(new Date());if(t.focusDate===today)t.focusDate='';else{const picked=state.tasks.filter(x=>x.focusDate===today);if(picked.length>=3)return toast('Можно выбрать не более трёх приоритетов');t.focusDate=today;}saveState();renderFocus();}return;}
-    if(a==='focus-add-task'){openModal('task',{date:dateKey(new Date()),priority:'high'});return;}
-    if(a==='focus-manual-log'){openExtendedModal('time-entry');return;}
-    if(a==='calendar-prev'){calendarCursor=new Date(calendarCursor.getFullYear(),calendarCursor.getMonth()-1,1);return renderCalendar();}
-    if(a==='calendar-next'){calendarCursor=new Date(calendarCursor.getFullYear(),calendarCursor.getMonth()+1,1);return renderCalendar();}
-    if(a==='calendar-day')return openModal('task',{date:el.dataset.date});
-    if(a==='calendar-add-today')return openModal('task',{date:dateKey(new Date())});
     if(a==='export-csv')return exportCSV();
-    if(a==='export-ics')return exportICS();
     if(a==='enable-notifications')return enableNotifications();
     if(a==='search-open'){const view=el.dataset.viewTarget,act=el.dataset.itemAction,itemId=el.dataset.id;closeModal();setView(view);setTimeout(()=>{const fake=document.createElement('button');fake.dataset.action=act;fake.dataset.id=itemId;action(fake);},60);return;}
     if(a==='close-modal')return closeModal();
@@ -755,7 +736,7 @@
     if(a==='add-transaction')return openModal('transaction',{type:el.dataset.type||'income'});
     if(a==='edit-transaction'){const t=state.transactions.find(x=>x.id===id);if(t)return openModal('transaction',t);}
     if(a==='withdraw-fund')return openModal('transaction',{type:'withdraw'});
-    if(a==='delete-transaction'){if(confirm('Удалить эту операцию?')){const old=state.transactions.find(x=>x.id===id);if(old?.type==='income'&&old.projectId){const p=state.projects.find(x=>x.id===old.projectId);if(p)p.paid=Math.max(0,number(p.paid)-number(old.amount));}if(old?.invoiceId){const invoice=state.invoices.find(x=>x.id===old.invoiceId);if(invoice)invoice.status='sent';}state.transactions=state.transactions.filter(x=>x.id!==id);saveState();renderView(activeView);toast('Операция удалена');}return;}
+    if(a==='delete-transaction'){if(confirm('Удалить эту операцию?')){const old=state.transactions.find(x=>x.id===id);if(old?.date)financeChartYear=Number(String(old.date).slice(0,4))||2027;if(old?.type==='income'&&old.projectId){const p=state.projects.find(x=>x.id===old.projectId);if(p)p.paid=Math.max(0,number(p.paid)-number(old.amount));}if(old?.invoiceId){const invoice=state.invoices.find(x=>x.id===old.invoiceId);if(invoice)invoice.status='sent';}state.transactions=state.transactions.filter(x=>x.id!==id);saveState();renderView(activeView);toast('Операция удалена');}return;}
     if(a==='add-book')return openModal('book');
     if(a==='edit-book'){const b=state.books.find(x=>x.id===id);if(b)return openModal('book',b);}
     if(a==='add-reading'){if(!state.books.length)return openModal('book');return openModal('reading',{bookId:id});}
@@ -765,21 +746,6 @@
     if(a==='delete-guitar-song'){if(confirm('Удалить песню из списка?')){state.guitarSongs=state.guitarSongs.filter(x=>x.id!==id);saveState();renderGrowth();toast('Песня удалена');}return;}
     if(a==='add-guitar-session')return openModal('guitar-session');
     if(a==='add-workout')return openModal('workout');
-    if(a==='delete-workout'){pendingWorkoutDeleteId=id;renderSport();return;}
-    if(a==='cancel-delete-workout'){pendingWorkoutDeleteId=null;renderSport();return;}
-    if(a==='confirm-delete-workout'){
-      const exists=state.workouts.some(x=>x.id===id);
-      if(!exists){pendingWorkoutDeleteId=null;renderSport();toast('Запись уже удалена');return;}
-      state.workouts=state.workouts.filter(x=>x.id!==id);
-      pendingWorkoutDeleteId=null;
-      saveState();
-      renderSport();
-      renderDashboard();
-      renderGoals();
-      renderAnalytics();
-      toast('Тренировка удалена');
-      return;
-    }
     if(a==='add-track')return openModal('track');
     if(a==='edit-track'){const t=state.tracks.find(x=>x.id===id);if(t)return openModal('track',t);}
     if(a==='delete-track'){if(confirm('Удалить этот музыкальный проект?')){state.tracks=state.tracks.filter(x=>x.id!==id);saveState();renderMusic();}return;}
@@ -790,6 +756,15 @@
     if(a==='reset'){if(confirm('Точно удалить все данные приложения на этом устройстве? Это действие нельзя отменить. Сначала скачай резервную копию.')){state=defaultState();localStorage.removeItem(STORE_KEY);saveState();activeWeek=dateKey(mondayOf(new Date('2027-01-01T12:00:00')));ensureWeek(activeWeek);setView('dashboard');toast('Данные сброшены');}return;}
     if(a==='review-copy'){const st=totalsForWeek(activeWeek),ws=weekTasksSummary(activeWeek);const text=`Итоги недели ${prettyRange(activeWeek)}\nВыполнено задач: ${ws.done}/${ws.tasks.length} (${ws.pct}%)\nДоход: ${money(st.income)}\nОтложено: ${money(st.saved)}\nЧтение: ${st.pages} страниц\nСпорт: ${st.workouts} тренировок\nГитара: ${st.guitar} занятий (${st.guitarMinutes} мин)\nМузыкальные релизы: ${st.music}`;navigator.clipboard?.writeText(text).then(()=>toast('Итоги скопированы')).catch(()=>toast('Не удалось скопировать'));return;}
   }
+
+  // Capture workout delete taps before general handlers. This also works for touch/PWA layouts.
+  document.addEventListener('click', event => {
+    const target = event.target instanceof Element ? event.target : event.target?.parentElement;
+    const button = target?.closest('[data-workout-delete]');
+    if (!button) return;
+    event.preventDefault();
+    openWorkoutDeleteModal(button.getAttribute('data-workout-delete'));
+  }, true);
 
   document.addEventListener('click',e=>{
     const nav=e.target.closest('[data-nav]');if(nav){setView(nav.dataset.nav);return;}
@@ -812,8 +787,7 @@
   window.addEventListener('storage',e=>{if(e.key===STORE_KEY&&e.newValue){loadState();renderView(activeView);toast('Данные обновлены в другой вкладке');}});
 
   loadState();
-  normalizeHabitLogs();
-  delete state.settings.supabaseUrl; delete state.settings.supabaseAnonKey; delete state.coachHistory;
+  delete state.settings.supabaseUrl; delete state.settings.supabaseAnonKey; delete state.settings.activeTimer; delete state.settings.pomodoroWork; delete state.settings.pomodoroBreak; delete state.coachHistory; delete state.habits; delete state.habitLogs;
   const firstWeek=state.settings.firstWeek||'2026-12-28';
   const actualWeek=dateKey(mondayOf(new Date()));
   activeWeek=actualWeek>firstWeek?actualWeek:firstWeek;
@@ -821,7 +795,6 @@
   $('#todayDate').textContent=new Date().toLocaleDateString('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
   renderView(activeView);
   saveState();
-  if(state.settings.activeTimer)startFocusClock();
   setTimeout(checkNotifications,900);
   if('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('./sw.js').catch(err=>console.warn('SW registration failed',err));
 })();
