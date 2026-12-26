@@ -28,7 +28,7 @@
   const isBetween = (date, start, end) => date >= start && date <= end;
   const safeText = el => (el?.value ?? '').trim();
   const defaultState = () => ({
-    version: 3.6,
+    version: 3.7,
     profile: { country: 'Россия', currency: 'RUB', name: '' },
     settings: { apartmentPrice: 7000000, carPrice: 300000, downPaymentPercent: 20, mortgageRate: '', mortgageYears: 20, monthlyEssentials: 0, targetSavings: 100000, openingCash: 0, openingSavings: 0, incomeTargets: [...INCOME_TARGETS], firstWeek: '2026-12-28', dailyCapacityMinutes: 150 },
     funds: { housing: 0, car: 0, emergency: 0, unallocated: 0 },
@@ -40,6 +40,8 @@
   let activeWeek = dateKey(mondayOf(new Date('2027-01-01T12:00:00')));
   let toastTimer = null;
   let financeChartYear = null;
+  let financeTab = 'overview';
+  let financeTransactionFilter = 'all';
   try { localStorage.removeItem('my2027_cloud_session_v1'); for (const k of Object.keys(localStorage)) if (k.startsWith('my2027_cloud_baseline_v1_')) localStorage.removeItem(k); } catch {}
 
   function migrateLegacy(data) {
@@ -207,6 +209,17 @@
     return allGoals.filter(goal => goal.custom || !hidden.has(goal.id));
   }
   function percent(value,target) { return target>0 ? Math.max(0,Math.min(100,Math.round(value/target*100))) : 0; }
+  function setSidebarOpen(force) {
+    const sidebar=$('#sidebar'), backdrop=$('#sidebarBackdrop');
+    if(!sidebar) return;
+    const open=typeof force==='boolean'?force:!sidebar.classList.contains('open');
+    sidebar.classList.toggle('open',open);
+    backdrop?.classList.toggle('show',open);
+    backdrop?.setAttribute('aria-hidden',String(!open));
+    document.body.classList.toggle('sidebar-open',open);
+    $('#mobileMenu')?.setAttribute('aria-expanded',String(open));
+  }
+
   function setView(view) {
     activeView=view;
     $$('.view').forEach(el=>el.classList.toggle('active',el.id===`view-${view}`));
@@ -214,7 +227,7 @@
     $$('.mobile-nav button').forEach(el=>el.classList.toggle('active',el.dataset.view===view));
     const title={dashboard:'Главная',goals:'Мои цели',planner:'Планировщик',freelance:'Фриланс',finance:'Финансы',growth:'Книги и гитара',sport:'Спорт',music:'Музыка',reviews:'Сверки и отчёты',analytics:'Аналитика',settings:'Настройки и данные'}[view]||'Мой 2027';
     $('#pageHeading').textContent=title;
-    $('#sidebar').classList.remove('open');
+    setSidebarOpen(false);
     renderView(view); window.scrollTo({top:0,behavior:'smooth'});
   }
   function pageHead(title,subtitle,actions='') { return `<div class="page-head"><div><h1 class="page-title">${title}</h1><p class="page-subtitle">${subtitle}</p></div><div class="page-actions">${actions}</div></div>`; }
@@ -338,53 +351,95 @@
     const rows = financeMonthSeries(year);
     const series = [
       {key:'income', label:'Доходы', color:'#9cde72'},
-      {key:'expense', label:'Расходы', color:'#e58a78'},
-      {key:'saved', label:'Пополнения', color:'#82bdf0'},
-      {key:'withdrawn', label:'Снятия', color:'#c2a1ed'}
+      {key:'expense', label:'Расходы', color:'#e58a78'}
     ];
     const targets = Number(year) === 2027 ? state.settings.incomeTargets.map(number) : [];
     const values = rows.flatMap(row => series.map(item => row[item.key]));
     const max = Math.max(1000, ...values, ...targets);
-    const w=720,h=190,padX=22,padY=16,innerW=w-padX*2,innerH=h-padY*2,groupW=innerW/12;
-    const barW=9,gap=2,totalW=series.length*barW+(series.length-1)*gap;
+    const w=720,h=176,padX=18,padY=13,innerW=w-padX*2,innerH=h-padY*2,groupW=innerW/12;
+    const barW=15,gap=5,totalW=series.length*barW+gap;
     const bars=rows.map((row,i)=>series.map((item,j)=>{
-      const value=row[item.key];
-      const barH=value/max*innerH;
-      const x=padX+i*groupW+(groupW-totalW)/2+j*(barW+gap);
-      const y=padY+innerH-barH;
-      return `<rect x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${barW}" height="${barH.toFixed(2)}" rx="2.5" fill="${item.color}" opacity=".94"><title>${MONTHS[i]} · ${item.label}: ${money(value)}</title></rect>`;
+      const value=row[item.key],barH=value>0?Math.max(2,value/max*innerH):0;
+      const x=padX+i*groupW+(groupW-totalW)/2+j*(barW+gap),y=padY+innerH-barH;
+      return `<rect x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${barW}" height="${barH.toFixed(2)}" rx="4" fill="${item.color}" opacity=".92"><title>${MONTHS[i]} · ${item.label}: ${money(value)}</title></rect>`;
     }).join('')).join('');
     let targetLine='';
-    if(targets.length===12){
-      const pts=targets.map((value,i)=>`${(padX+(i+.5)*groupW).toFixed(2)},${(padY+innerH-(value/max)*innerH).toFixed(2)}`).join(' ');
-      targetLine=`<polyline points="${pts}" fill="none" stroke="#d7c58a" stroke-width="2" stroke-dasharray="5 5" opacity=".9"/>`;
-    }
-    const grid=[0,.25,.5,.75,1].map(t=>{const y=padY+innerH-t*innerH;return `<line x1="${padX}" y1="${y}" x2="${w-padX}" y2="${y}" stroke="#344238" stroke-width="1" opacity=".55"/>`;}).join('');
+    if(targets.length===12){const pts=targets.map((value,i)=>`${(padX+(i+.5)*groupW).toFixed(2)},${(padY+innerH-(value/max)*innerH).toFixed(2)}`).join(' ');targetLine=`<polyline points="${pts}" fill="none" stroke="#d7c58a" stroke-width="2" stroke-dasharray="5 5" opacity=".85"/>`;}
+    const grid=[0,.5,1].map(t=>{const y=padY+innerH-t*innerH;return `<line x1="${padX}" y1="${y}" x2="${w-padX}" y2="${y}" stroke="#344238" stroke-width="1" opacity=".45"/>`;}).join('');
     const hasData=values.some(value=>value>0);
-    return `<svg class="chart finance-chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Доходы, расходы, пополнения и снятия по месяцам за ${year}">${grid}${bars}${targetLine}</svg>${hasData?'':'<p class="chart-empty">За выбранный год пока нет операций. Добавь доход, расход, пополнение или снятие — график обновится автоматически.</p>'}`;
+    return `<svg class="chart finance-chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Доходы и расходы по месяцам за ${year}">${grid}${bars}${targetLine}</svg>${hasData?'':'<p class="chart-empty">Нет операций за выбранный год. Добавь доход или расход — график обновится.</p>'}`;
   }
+
+  function financeOperationItem(t) {
+    const type=t.type||'income';
+    const sign=type==='income'?'+':type==='expense'?'−':type==='save'?'↗':'↙';
+    const tone=type==='income'?'income':type==='expense'?'expense':'transfer';
+    const amountTone=type==='income'?'positive':type==='expense'?'negative':'muted';
+    const detail=[txnTypeName(type),t.date?dateLabel(fromKey(t.date),{day:'numeric',month:'short',year:'numeric'}):'Дата не указана',t.category||fundName(t.fund)].filter(Boolean).join(' · ');
+    return `<article class="finance-operation"><div class="finance-operation-mark ${tone}">${sign}</div><div class="finance-operation-copy"><strong>${esc(t.category||fundName(t.fund)||txnTypeName(type))}</strong><small>${esc(detail)}</small>${t.note?`<small class="finance-operation-note">${esc(t.note)}</small>`:''}</div><div class="finance-operation-side"><strong class="${amountTone}">${type==='income'?'+':type==='expense'?'−':''}${money(t.amount)}</strong><div class="finance-operation-actions"><button class="icon-action" data-action="edit-transaction" data-id="${esc(t.id)}" aria-label="Изменить операцию">Изм.</button><button class="icon-action" data-action="delete-transaction" data-id="${esc(t.id)}" aria-label="Удалить операцию">×</button></div></div></article>`;
+  }
+
+  function financeTabButton(id,label) {
+    return `<button type="button" class="finance-tab ${financeTab===id?'active':''}" data-action="finance-tab" data-tab="${id}" aria-pressed="${financeTab===id}">${label}</button>`;
+  }
+
   function renderFinance() {
     const f=financeTotals(),fund=fundTotals(),dp=downPayment(),mort=mortgageCalc();
-    const housePct=percent(fund.housing,dp),carPct=percent(fund.car,state.settings.carPrice);
-    const months=state.transactions.slice().sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))).slice(0,8);
     const chartYear=getFinanceChartYear();
-    $('#view-finance').innerHTML=pageHead('Финансы','Считай реальные поступления, расходы и переводы в накопительные фонды. Все суммы — в рублях.',`<button class="button button-soft" data-action="add-transaction" data-type="expense">− Расход</button><button class="button button-primary" data-action="add-transaction" data-type="income">＋ Доход</button>`)+`
-      <div class="grid grid-4" style="margin-bottom:14px">${metric('ДОХОДЫ',money(f.income),'Все зарегистрированные поступления','↗')}${metric('РАСХОДЫ',money(f.expense),'Все зарегистрированные расходы','↘')}${metric('СВОБОДНЫЕ ДЕНЬГИ',money(f.freeCash),'После расходов и переводов в фонды','◉')}${metric('НАКОПЛЕНО',money(f.savings),'Жильё, автомобиль и подушка','⌂')}</div>
-      <div class="callout callout-green" style="margin-bottom:14px">Пока нет стабильного заработка, сначала покрой обязательные расходы и выстрой денежный поток. Пополняй накопительные фонды только из свободного остатка — не за счёт денег на жизнь.</div><div class="grid layout-main-side"><div class="stack"><section class="panel"><div class="panel-head"><div><h3 class="panel-title">План накоплений</h3><p class="panel-note">Переводи деньги из свободного остатка в отдельные фонды</p></div><button class="button button-primary button-small" data-action="add-transaction" data-type="save">＋ Пополнить фонд</button></div>
-        <div class="stack"><div><div class="between"><div><strong class="small">Первоначальный взнос на квартиру</strong><div class="muted tiny">${money(fund.housing)} из ${money(dp)}</div></div><strong class="positive">${housePct}%</strong></div><div class="progress blue" style="margin-top:8px"><span id="housingFundProgress" style="width:${housePct}%"></span></div></div>
-        <div><div class="between"><div><strong class="small">Автомобиль</strong><div class="muted tiny">${money(fund.car)} из ${money(state.settings.carPrice)}</div></div><strong class="warning-text">${carPct}%</strong></div><div class="progress orange" style="margin-top:8px"><span id="carFundProgress" style="width:${carPct}%"></span></div></div>
-        <div><div class="between"><div><strong class="small">Финансовая подушка</strong><div class="muted tiny">${money(fund.emergency)} из ${money(number(state.settings.monthlyEssentials)*3)}</div></div><strong>${percent(fund.emergency,number(state.settings.monthlyEssentials)*3)}%</strong></div><div class="progress" style="margin-top:8px"><span id="emergencyFundProgress" style="width:${percent(fund.emergency,number(state.settings.monthlyEssentials)*3)}%"></span></div></div></div>
-        <div class="divider"></div><div class="between" style="margin-bottom:8px"><span class="muted tiny">Нераспределённые накопления</span><strong>${money(fund.unallocated)}</strong></div><div class="between"><span class="muted tiny">Перевести обратно из фонда</span><button class="button button-soft button-small" data-action="withdraw-fund">Снять накопления</button></div>
-      </section>
-      <section class="panel"><div class="panel-head"><div><h3 class="panel-title">Движение денег по месяцам</h3><p class="panel-note">Доходы, расходы и движения по накоплениям</p></div><label class="chart-year-control">Год <select id="financeChartYear">${financeYears().map(y=>`<option value="${y}" ${y===chartYear?'selected':''}>${y}</option>`).join('')}</select></label></div>${chartSvg(chartYear)}<div class="chart-labels">${MONTH_SHORT.map(m=>`<span>${m}</span>`).join('')}</div><div class="chart-legend"><span><i style="background:#9cde72"></i>Доходы</span><span><i style="background:#e58a78"></i>Расходы</span><span><i style="background:#82bdf0"></i>Пополнения</span><span><i style="background:#c2a1ed"></i>Снятия</span>${chartYear===2027?'<span><i class="legend-dash"></i>План дохода</span>':''}</div></section>
-      <section class="panel"><div class="panel-head"><div><h3 class="panel-title">Последние операции</h3><p class="panel-note">Последние доходы, расходы и переводы за всё время</p></div><span class="tag">${state.transactions.length} записей</span></div>${months.length?`<div class="table-wrap"><table><thead><tr><th>Дата</th><th>Операция</th><th>Категория</th><th>Сумма</th><th></th></tr></thead><tbody>${months.map(t=>`<tr><td>${dateLabel(fromKey(t.date),{day:'numeric',month:'short'})}</td><td>${txnTypeName(t.type)}</td><td>${esc(t.category||fundName(t.fund))}</td><td class="${t.type==='income'||t.type==='withdraw'?'positive':t.type==='expense'?'negative':''}">${t.type==='income'||t.type==='withdraw'?'+':'−'}${money(t.amount)}</td><td><div class="table-actions"><button class="icon-action" data-action="edit-transaction" data-id="${esc(t.id)}">···</button><button class="icon-action" data-action="delete-transaction" data-id="${esc(t.id)}">×</button></div></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Добавь первую операцию, чтобы начать вести бюджет.</div>'}</section></div>
-      <div class="stack"><section class="panel"><div class="panel-head"><div><h3 class="panel-title">План квартиры через ипотеку</h3><p class="panel-note">Параметры — сценарий для расчёта, а не предложение банка</p></div><span class="tag blue">Ипотека</span></div>
-        <div class="field-grid"><div class="field"><label>Стоимость квартиры, ₽</label><input id="finApartment" type="number" min="0" step="10000" value="${number(state.settings.apartmentPrice)}"></div><div class="field"><label>Первоначальный взнос, %</label><input id="finDownPercent" type="number" min="0" max="100" step="1" value="${number(state.settings.downPaymentPercent)}"></div><div class="field"><label>Ставка, % годовых</label><input id="finRate" type="number" min="0" step="0.1" placeholder="Введи ставку" value="${esc(state.settings.mortgageRate)}"></div><div class="field"><label>Срок, лет</label><input id="finYears" type="number" min="1" max="40" value="${number(state.settings.mortgageYears)}"></div><div class="field"><label>Цена автомобиля, ₽</label><input id="finCar" type="number" min="0" step="10000" value="${number(state.settings.carPrice)}"></div><div class="field"><label>Обязательные расходы в месяц, ₽</label><input id="finEssentials" type="number" min="0" step="1000" value="${number(state.settings.monthlyEssentials)}"></div></div>
-        <div class="divider"></div><div class="metric-label">ОРИЕНТИР ПЕРВОНАЧАЛЬНОГО ВЗНОСА</div><div class="money-large" id="finDpValue">${money(dp)}</div><div class="metric-caption" id="finLoanValue">Сумма кредита: ${money(mort.principal)}</div><div class="divider"></div><div class="metric-label">РАСЧЁТНЫЙ ПЛАТЁЖ В МЕСЯЦ</div><div class="money-large" id="mortgagePayment">${mort.valid?money(mort.payment):'—'}</div><div class="metric-caption" id="mortgageDetails">${mort.valid?`Переплата за срок: ${money(mort.overpay)}`:'Укажи ставку, чтобы рассчитать аннуитетный платёж.'}</div><p class="muted tiny" style="margin-bottom:0">Не включает страховку, оценку, комиссии и возможные изменения условий. Проверь актуальные условия у банка.</p>
-      </section><section class="panel"><h3 class="panel-title">Бюджет и ориентиры</h3><div class="list-row"><span class="muted small">Цель накоплений на 2027</span><strong>${money(state.settings.targetSavings)}</strong></div><div class="list-row"><span class="muted small">Ориентир подушки (3 месяца)</span><strong>${money(number(state.settings.monthlyEssentials)*3)}</strong></div><div class="list-row"><span class="muted small">Текущий чистый остаток</span><strong>${money(f.net)}</strong></div><div class="btn-row"><button class="button button-soft button-small" data-action="add-transaction" data-type="save">Пополнить фонд</button><button class="button button-soft button-small" data-nav="settings">Настройки целей →</button></div></section></div></div>`;
-    ['finApartment','finDownPercent','finRate','finYears','finCar','finEssentials'].forEach(id=>$( '#'+id)?.addEventListener('change',saveFinanceFields));
-    $('#financeChartYear')?.addEventListener('change', e=>{financeChartYear=Number(e.target.value)||2027;renderFinance();});
+    const monthKey=dateKey(new Date()).slice(0,7);
+    const monthly=state.transactions.filter(t=>String(t.date||'').startsWith(monthKey));
+    const monthIncome=monthly.filter(t=>t.type==='income').reduce((n,t)=>n+number(t.amount),0);
+    const monthExpense=monthly.filter(t=>t.type==='expense').reduce((n,t)=>n+number(t.amount),0);
+    const monthNet=monthIncome-monthExpense;
+    const recent=state.transactions.slice().sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))).slice(0,5);
+    const allOps=state.transactions.slice().sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
+    const filteredOps=financeTransactionFilter==='all'?allOps:allOps.filter(t=>t.type===financeTransactionFilter);
+    const housePct=percent(fund.housing,dp),carPct=percent(fund.car,state.settings.carPrice),emergencyTarget=number(state.settings.monthlyEssentials)*3;
+    const need=Math.max(0,dp-fund.housing),monthsLeft=Math.max(1,12-new Date().getMonth()),monthlyNeed=need/monthsLeft;
+    const currentMonthLabel=new Date().toLocaleDateString('ru-RU',{month:'long',year:'numeric'});
+
+    let body='';
+    if(financeTab==='overview') {
+      body=`<section class="finance-balance"><div class="finance-balance-top"><span>ДОСТУПНЫЕ СРЕДСТВА</span><span class="finance-live-dot">●</span></div><div class="finance-balance-value">${money(f.freeCash)}</div><div class="finance-balance-bottom"><span>Чистый капитал <strong>${money(f.net)}</strong></span><span>Накопления <strong>${money(f.savings)}</strong></span></div></section>
+        <div class="finance-summary-grid"><div class="finance-summary-item"><span>Доходы · ${esc(currentMonthLabel)}</span><strong class="positive">${money(monthIncome)}</strong></div><div class="finance-summary-item"><span>Расходы · ${esc(currentMonthLabel)}</span><strong class="negative">${money(monthExpense)}</strong></div><div class="finance-summary-item"><span>Разница за месяц</span><strong class="${monthNet>=0?'positive':'negative'}">${monthNet>0?'+':''}${money(monthNet)}</strong></div></div>
+        <div class="finance-overview-grid"><section class="panel finance-chart-panel"><div class="finance-section-head"><div><h3 class="panel-title">Денежный поток</h3><p class="panel-note">Доходы и расходы по месяцам</p></div><label class="chart-year-control"><select id="financeChartYear" aria-label="Выбрать год">${financeYears().map(y=>`<option value="${y}" ${y===chartYear?'selected':''}>${y}</option>`).join('')}</select></label></div>${chartSvg(chartYear)}<div class="chart-labels">${MONTH_SHORT.map(m=>`<span>${m}</span>`).join('')}</div><div class="chart-legend finance-chart-legend"><span><i style="background:#9cde72"></i>Доходы</span><span><i style="background:#e58a78"></i>Расходы</span>${chartYear===2027?'<span><i class="legend-dash"></i>План дохода</span>':''}</div></section>
+        <section class="panel finance-savings-preview"><div class="finance-section-head"><div><h3 class="panel-title">Накопления</h3><p class="panel-note">${money(f.savings)} всего</p></div><button class="text-action" data-action="finance-tab" data-tab="savings">Подробнее →</button></div>
+          <div class="finance-fund-line"><div><span>Квартира</span><strong>${money(fund.housing)}</strong></div><div class="progress blue"><span style="width:${housePct}%"></span></div></div>
+          <div class="finance-fund-line"><div><span>Автомобиль</span><strong>${money(fund.car)}</strong></div><div class="progress orange"><span style="width:${carPct}%"></span></div></div>
+          <div class="finance-fund-line"><div><span>Подушка</span><strong>${money(fund.emergency)}</strong></div><div class="progress"><span style="width:${percent(fund.emergency,emergencyTarget)}%"></span></div></div>
+        </section></div>
+        <section class="panel finance-recent-panel"><div class="finance-section-head"><div><h3 class="panel-title">Последние операции</h3><p class="panel-note">Недавние движения денег</p></div><button class="text-action" data-action="finance-tab" data-tab="operations">Все операции (${state.transactions.length}) →</button></div>${recent.length?`<div class="finance-operation-list">${recent.map(financeOperationItem).join('')}</div>`:'<div class="finance-empty"><span>₽</span><strong>Пока нет операций</strong><small>Добавь первый доход или расход — статистика появится здесь.</small><button class="button button-primary" data-action="add-transaction" data-type="income">＋ Добавить доход</button></div>'}</section>`;
+    } else if(financeTab==='operations') {
+      body=`<section class="panel finance-operations-panel"><div class="finance-section-head"><div><h3 class="panel-title">История операций</h3><p class="panel-note">${state.transactions.length} записей · сначала последние</p></div><select id="financeTransactionFilter" class="finance-filter" aria-label="Фильтр операций"><option value="all" ${financeTransactionFilter==='all'?'selected':''}>Все операции</option><option value="income" ${financeTransactionFilter==='income'?'selected':''}>Доходы</option><option value="expense" ${financeTransactionFilter==='expense'?'selected':''}>Расходы</option><option value="save" ${financeTransactionFilter==='save'?'selected':''}>Пополнения</option><option value="withdraw" ${financeTransactionFilter==='withdraw'?'selected':''}>Снятия</option></select></div>${filteredOps.length?`<div class="finance-operation-list">${filteredOps.map(financeOperationItem).join('')}</div>`:'<div class="finance-empty"><span>⌕</span><strong>Операций нет</strong><small>Измени фильтр или добавь новую запись.</small></div>'}</section>`;
+    } else if(financeTab==='savings') {
+      body=`<div class="finance-savings-total"><span>Всего накоплено</span><strong>${money(f.savings)}</strong><small>Доступный остаток отдельно: ${money(f.freeCash)}</small></div>
+        <section class="panel"><div class="finance-section-head"><div><h3 class="panel-title">Мои фонды</h3><p class="panel-note">Переводи свободные деньги в выбранную цель</p></div><button class="button button-primary button-small" data-action="add-transaction" data-type="save">＋ Пополнить</button></div>
+          <div class="finance-fund-card"><div class="finance-fund-heading"><div><strong>Квартира</strong><small>Первоначальный взнос · ${number(state.settings.downPaymentPercent)}%</small></div><b>${housePct}%</b></div><div class="finance-fund-amount"><strong>${money(fund.housing)}</strong><span>из ${money(dp)}</span></div><div class="progress blue"><span style="width:${housePct}%"></span></div></div>
+          <div class="finance-fund-card"><div class="finance-fund-heading"><div><strong>Автомобиль</strong><small>Цель ${money(state.settings.carPrice)}</small></div><b>${carPct}%</b></div><div class="finance-fund-amount"><strong>${money(fund.car)}</strong><span>из ${money(state.settings.carPrice)}</span></div><div class="progress orange"><span style="width:${carPct}%"></span></div></div>
+          <div class="finance-fund-card"><div class="finance-fund-heading"><div><strong>Финансовая подушка</strong><small>Ориентир на 3 месяца расходов</small></div><b>${percent(fund.emergency,emergencyTarget)}%</b></div><div class="finance-fund-amount"><strong>${money(fund.emergency)}</strong><span>из ${money(emergencyTarget)}</span></div><div class="progress"><span style="width:${percent(fund.emergency,emergencyTarget)}%"></span></div></div>
+          <div class="finance-fund-card"><div class="finance-fund-heading"><div><strong>Общие накопления</strong><small>Пока не распределены по целям</small></div><strong>${money(fund.unallocated)}</strong></div></div>
+          <div class="finance-inline-actions"><button class="button button-soft" data-action="withdraw-fund">Снять из фонда</button><button class="button button-soft" data-action="add-transaction" data-type="save">Перевести в фонд</button></div>
+        </section>
+        <section class="panel finance-forecast"><div><span>Осталось до первоначального взноса</span><strong>${money(need)}</strong></div><div><span>Ориентир ежемесячного взноса до конца года</span><strong>${money(monthlyNeed)}</strong></div><p class="panel-note">Расчёт ориентировочный. Сначала учитывай обязательные расходы и резерв на непредвиденные ситуации.</p></section>`;
+    } else if(financeTab==='mortgage') {
+      body=`<section class="panel finance-mortgage-panel"><div class="finance-section-head"><div><h3 class="panel-title">Расчёт ипотеки</h3><p class="panel-note">Меняй параметры — результат обновится после изменения поля</p></div><span class="tag blue">Сценарий</span></div>
+        <div class="field-grid finance-mortgage-fields"><div class="field"><label for="finApartment">Стоимость квартиры, ₽</label><input id="finApartment" type="number" min="0" step="10000" value="${number(state.settings.apartmentPrice)}"></div><div class="field"><label for="finDownPercent">Первоначальный взнос, %</label><input id="finDownPercent" type="number" min="0" max="100" step="1" value="${number(state.settings.downPaymentPercent)}"></div><div class="field"><label for="finRate">Ставка, % годовых</label><input id="finRate" type="number" min="0" step="0.1" placeholder="Например, 18" value="${esc(state.settings.mortgageRate)}"></div><div class="field"><label for="finYears">Срок, лет</label><input id="finYears" type="number" min="1" max="40" value="${number(state.settings.mortgageYears)}"></div><div class="field"><label for="finCar">Цена автомобиля, ₽</label><input id="finCar" type="number" min="0" step="10000" value="${number(state.settings.carPrice)}"></div><div class="field"><label for="finEssentials">Обязательные расходы в месяц, ₽</label><input id="finEssentials" type="number" min="0" step="1000" value="${number(state.settings.monthlyEssentials)}"></div></div>
+        <div class="finance-mortgage-results"><div><span>Первоначальный взнос</span><strong id="finDpValue">${money(dp)}</strong></div><div><span>Сумма кредита</span><strong id="finLoanValue">${money(mort.principal)}</strong></div><div><span>Платёж в месяц</span><strong id="mortgagePayment">${mort.valid?money(mort.payment):'—'}</strong></div><div><span>Переплата за срок</span><strong id="mortgageDetails">${mort.valid?money(mort.overpay):'Укажи ставку для расчёта'}</strong></div></div><p class="panel-note">Не включает страховку, оценку, комиссии и возможные изменения условий. Проверь актуальные условия у банка.</p>
+      </section>`;
+    } else {
+      const month= dateKey(new Date()).slice(0,7);
+      body=`<section class="panel"><div class="finance-section-head"><div><h3 class="panel-title">Лимиты расходов</h3><p class="panel-note">Суммы за ${esc(currentMonthLabel)}</p></div><button class="button button-primary button-small" data-action="add-budget">＋ Новый лимит</button></div>${state.budgets.length?state.budgets.map(b=>{const spent=state.transactions.filter(t=>t.type==='expense'&&t.category===b.category&&String(t.date||'').startsWith(month)).reduce((a,t)=>a+number(t.amount),0);return `<div class="budget-row finance-budget-row"><div class="between"><div><strong>${esc(b.category)}</strong><small>${money(spent)} из ${money(b.monthlyLimit)}</small></div><strong>${percent(spent,b.monthlyLimit)}%</strong></div><div class="progress ${spent>b.monthlyLimit?'orange':''}"><span style="width:${percent(spent,b.monthlyLimit)}%"></span></div><div class="finance-inline-actions"><button class="text-action" data-action="edit-budget" data-id="${esc(b.id)}">Изменить</button><button class="text-action danger-action" data-action="delete-budget" data-id="${esc(b.id)}">Удалить</button></div></div>`}).join(''):'<div class="finance-empty"><span>⌁</span><strong>Лимитов пока нет</strong><small>Добавь категории, для которых хочешь контролировать расходы.</small></div>'}</section>`;
+    }
+
+    $('#view-finance').innerHTML=pageHead('Финансы','Доходы, расходы и накопления — коротко и по делу.',`<button class="button button-soft" data-action="add-transaction" data-type="expense">− Расход</button><button class="button button-primary" data-action="add-transaction" data-type="income">＋ Доход</button>`)+
+      `<div class="finance-quick-actions"><button class="finance-quick-transfer" data-action="add-transaction" data-type="save">↗ Перевод в накопления</button><button class="finance-export" data-action="export-csv">Экспорт CSV</button></div>
+      <nav class="finance-tabs" aria-label="Разделы финансов">${financeTabButton('overview','Обзор')}${financeTabButton('operations','Операции')}${financeTabButton('savings','Накопления')}${financeTabButton('mortgage','Ипотека')}${financeTabButton('budget','Бюджет')}</nav>
+      <div class="finance-tab-content">${body}</div>`;
+    $('#financeChartYear')?.addEventListener('change',e=>{financeChartYear=Number(e.target.value)||2027;renderFinance();});
+    $('#financeTransactionFilter')?.addEventListener('change',e=>{financeTransactionFilter=e.target.value||'all';renderFinance();});
+    ['finApartment','finDownPercent','finRate','finYears','finCar','finEssentials'].forEach(id=>$('#'+id)?.addEventListener('change',saveFinanceFields));
   }
+
   function saveFinanceFields() {
     state.settings.apartmentPrice=Math.max(0,number($('#finApartment')?.value));
     state.settings.downPaymentPercent=Math.min(100,Math.max(0,number($('#finDownPercent')?.value)));
@@ -521,10 +576,6 @@
     const portfolioHtml=state.portfolio.length?`<div class="project-grid">${state.portfolio.map(x=>`<div class="project-card">${safeExternalUrl(x.imageUrl)?`<a href="${safeExternalUrl(x.imageUrl)}" target="_blank" rel="noopener noreferrer"><img class="portfolio-preview" src="${safeExternalUrl(x.imageUrl)}" alt="${esc(x.title)}" loading="lazy"></a>`:''}<div class="between"><h4>${esc(x.title)}</h4><span class="tag">${esc(x.service||'Работа')}</span></div><p>${esc(x.description||'')}</p><div class="btn-row">${safeExternalUrl(x.url)?`<a class="button button-soft button-small" href="${safeExternalUrl(x.url)}" target="_blank" rel="noopener noreferrer">Открыть работу ↗</a>`:''}<button class="button button-ghost button-small" data-action="edit-portfolio" data-id="${esc(x.id)}">Изменить</button><button class="button button-ghost button-small" data-action="delete-portfolio" data-id="${esc(x.id)}">Удалить</button></div></div>`).join('')}</div>`:'<div class="empty">Добавь лучшие работы и ссылки на портфолио.</div>';
     el.insertAdjacentHTML('beforeend',`<div class="grid grid-2" style="margin-top:14px"><section class="panel"><div class="panel-head"><div><h3 class="panel-title">CRM · Клиенты</h3><p class="panel-note">Контакты, источник, потенциальная ценность и заметки</p></div><button class="button button-primary button-small" data-action="add-client">＋ Клиент</button></div>${clientsHtml}</section><section class="panel"><div class="panel-head"><div><h3 class="panel-title">Счета и оплаты</h3><p class="panel-note">Контроль выставленных счетов и задолженностей</p></div><button class="button button-primary button-small" data-action="add-invoice">＋ Счёт</button></div>${due?`<div class="callout" style="margin-bottom:10px">Просрочено счетов: ${due}. Проверь сроки и свяжись с клиентами.</div>`:''}${invoicesHtml}</section></div><section class="panel" style="margin-top:14px"><div class="panel-head"><div><h3 class="panel-title">Портфолио</h3><p class="panel-note">Лучшие работы и ссылки, которые можно отправлять клиентам</p></div><button class="button button-primary button-small" data-action="add-portfolio">＋ Работа</button></div>${portfolioHtml}</section>`);
   }
-  function renderFinanceExtras(){
-    const el=$('#view-finance');if(!el)return;const f=financeTotals(),fund=fundTotals(),need=Math.max(0,downPayment()-fund.housing),monthsLeft=Math.max(1,12-new Date().getMonth()),monthly=need/monthsLeft;
-    el.insertAdjacentHTML('beforeend',`<div class="grid grid-2" style="margin-top:14px"><section class="panel"><h3 class="panel-title">Прогноз первоначального взноса</h3><p class="panel-note">Расчёт от текущей даты до конца года. Это математический ориентир, не обещание дохода.</p><div class="metric-value">${money(need)}</div><div class="muted tiny">Осталось накопить до взноса ${number(state.settings.downPaymentPercent)}%</div><div class="divider"></div><div class="between"><span class="small muted">Нужно откладывать в месяц</span><strong>${money(monthly)}</strong></div><div class="between" style="margin-top:8px"><span class="small muted">Свободный остаток сейчас</span><strong class="${f.freeCash>=0?'positive':'negative'}">${money(f.freeCash)}</strong></div><p class="muted tiny" style="margin-top:12px">Сначала сформируй резерв на обязательные расходы. При нестабильном доходе не используй этот прогноз как обязательство.</p></section><section class="panel"><h3 class="panel-title">План распределения денег</h3><p class="panel-note">Примерные проценты можно менять по своей ситуации</p><div class="allocation-row"><span>Финансовая подушка</span><strong>До 50%</strong></div><div class="allocation-row"><span>Фонд квартиры</span><strong>До 35%</strong></div><div class="allocation-row"><span>Фонд автомобиля</span><strong>До 15%</strong></div><p class="muted tiny">Распределяй только деньги после обязательных расходов и налогового резерва. Проценты — ориентир, не финансовая рекомендация.</p></section></div><section class="panel" style="margin-top:14px"><div class="panel-head"><div><h3 class="panel-title">Месячные лимиты расходов</h3><p class="panel-note">Сравнивай траты с бюджетом по категориям</p></div><button class="button button-primary button-small" data-action="add-budget">＋ Лимит</button></div>${state.budgets.length?state.budgets.map(b=>{const spent=state.transactions.filter(t=>t.type==='expense'&&t.category===b.category&&t.date.startsWith(dateKey(new Date()).slice(0,7))).reduce((a,t)=>a+number(t.amount),0);return `<div class="budget-row"><div class="between"><strong>${esc(b.category)}</strong><span>${money(spent)} / ${money(b.monthlyLimit)}</span></div><div class="progress ${spent>b.monthlyLimit?'orange':''}"><span style="width:${percent(spent,b.monthlyLimit)}%"></span></div><div class="btn-row"><button class="icon-action" data-action="edit-budget" data-id="${esc(b.id)}">Изменить</button><button class="icon-action" data-action="delete-budget" data-id="${esc(b.id)}">Удалить</button></div></div>`}).join(''):'<div class="empty">Добавь лимиты, например на продукты, транспорт или связь.</div>'}</section>`);
-  }
   function openGlobalSearch(){
     $('#modalCard').innerHTML=`<div class="modal-head"><div><h2 class="modal-title">Поиск по приложению</h2><p class="modal-desc">Задачи, клиенты, проекты, книги и музыкальные работы</p></div><button class="modal-close" type="button" data-action="close-modal" aria-label="Закрыть">✕</button></div><div class="field"><label>Что ищем?</label><input id="globalSearchInput" type="search" placeholder="Например, логотип, клиент, книга..." autocomplete="off"></div><div id="globalSearchResults" class="search-results"><div class="empty">Начни вводить запрос.</div></div>`;
     $('#modalLayer').classList.add('show');$('#modalLayer').setAttribute('aria-hidden','false');document.body.classList.add('modal-open');$('#globalSearchInput').focus();
@@ -576,7 +627,6 @@
     if(view==='planner')renderPlannerExtras();
     if(view==='goals')renderCustomGoalsExtras();
     if(view==='freelance')renderCRMExtras();
-    if(view==='finance')renderFinanceExtras();
   }
 
   function field(label,name,value='',type='text',opts={}) {
@@ -700,6 +750,7 @@
   function changeWeek(delta) { activeWeek=dateKey(addDays(fromKey(activeWeek),7*delta));ensureWeek(activeWeek);renderView(activeView); }
   function action(el) {
     const a=el.dataset.action,id=el.dataset.id;
+    if(a==='finance-tab'){const tab=el.dataset.tab;if(['overview','operations','savings','mortgage','budget'].includes(tab)){financeTab=tab;renderFinance();}return;}
     if(a==='confirm-delete-workout')return removeWorkout(id);
     if(a==='add-portfolio')return openExtendedModal('portfolio');
     if(a==='edit-portfolio'){const x=state.portfolio.find(z=>z.id===id);if(x)return openExtendedModal('portfolio',x);}
@@ -780,10 +831,11 @@
   $('#quickAddBtn').addEventListener('click',()=>openModal('task'));
   $('#globalSearchBtn')?.addEventListener('click',openGlobalSearch);
   $('#profileButton').addEventListener('click',()=>setView('settings'));
-  $('#mobileMenu').addEventListener('click',()=>$('#sidebar').classList.toggle('open'));
+  $('#mobileMenu').addEventListener('click',()=>setSidebarOpen());
+  $('#sidebarBackdrop')?.addEventListener('click',()=>setSidebarOpen(false));
   $('#modalLayer').addEventListener('click',e=>{if(e.target===$('#modalLayer'))closeModal();});
   $('#importFile').addEventListener('change',e=>{const file=e.target.files?.[0];if(file)importData(file);e.target.value='';});
-  document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal();if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openGlobalSearch();}});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();setSidebarOpen(false);}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openGlobalSearch();}});
   window.addEventListener('storage',e=>{if(e.key===STORE_KEY&&e.newValue){loadState();renderView(activeView);toast('Данные обновлены в другой вкладке');}});
 
   loadState();

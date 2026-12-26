@@ -1,4 +1,4 @@
-const CACHE_NAME = 'my-2027-life-os-v11';
+const CACHE_NAME = 'my-2027-life-os-v12';
 const APP_FILES = [
   './', './index.html', './styles.css', './app.js', './manifest.webmanifest',
   './icon-16.png', './icon-32.png', './icon-48.png', './icon-192.png',
