@@ -218,6 +218,10 @@
     backdrop?.setAttribute('aria-hidden',String(!open));
     document.body.classList.toggle('sidebar-open',open);
     $('#mobileMenu')?.setAttribute('aria-expanded',String(open));
+    if(open && window.matchMedia('(max-width: 740px)').matches){
+      const nav=$('#sideNav');
+      if(nav) nav.scrollTop=Math.min(nav.scrollTop,Math.max(0,nav.scrollHeight-nav.clientHeight));
+    }
   }
 
   function setView(view) {
@@ -750,6 +754,7 @@
   function changeWeek(delta) { activeWeek=dateKey(addDays(fromKey(activeWeek),7*delta));ensureWeek(activeWeek);renderView(activeView); }
   function action(el) {
     const a=el.dataset.action,id=el.dataset.id;
+    if(a==='open-menu'){setSidebarOpen(true);return;}
     if(a==='finance-tab'){const tab=el.dataset.tab;if(['overview','operations','savings','mortgage','budget'].includes(tab)){financeTab=tab;renderFinance();}return;}
     if(a==='confirm-delete-workout')return removeWorkout(id);
     if(a==='add-portfolio')return openExtendedModal('portfolio');
@@ -838,6 +843,31 @@
   document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();setSidebarOpen(false);}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openGlobalSearch();}});
   window.addEventListener('storage',e=>{if(e.key===STORE_KEY&&e.newValue){loadState();renderView(activeView);toast('Данные обновлены в другой вкладке');}});
 
+  // Mobile viewport + keyboard handling for installed PWA browsers.
+  function syncVisualViewport(){
+    const vv=window.visualViewport;
+    const height=vv?.height||window.innerHeight;
+    const offset=vv?.offsetTop||0;
+    document.documentElement.style.setProperty('--app-viewport-height',`${Math.round(height)}px`);
+    document.documentElement.style.setProperty('--app-viewport-offset-top',`${Math.round(offset)}px`);
+  }
+  syncVisualViewport();
+  window.visualViewport?.addEventListener('resize',syncVisualViewport,{passive:true});
+  window.visualViewport?.addEventListener('scroll',syncVisualViewport,{passive:true});
+  window.addEventListener('orientationchange',()=>setTimeout(syncVisualViewport,180),{passive:true});
+  document.addEventListener('focusin',event=>{
+    const field=event.target;
+    if(!(field instanceof HTMLElement) || !field.matches('input,select,textarea') || !document.body.classList.contains('modal-open')) return;
+    setTimeout(()=>{
+      const scroller=field.closest('#modalForm .field-grid')||$('#modalCard');
+      if(!scroller)return;
+      const rect=field.getBoundingClientRect();
+      const visibleBottom=(window.visualViewport?.height||window.innerHeight)-118;
+      if(rect.bottom>visibleBottom)scroller.scrollBy({top:rect.bottom-visibleBottom+18,behavior:'smooth'});
+      else if(rect.top<16)scroller.scrollBy({top:rect.top-16,behavior:'smooth'});
+    },220);
+  });
+
   loadState();
   delete state.settings.supabaseUrl; delete state.settings.supabaseAnonKey; delete state.settings.activeTimer; delete state.settings.pomodoroWork; delete state.settings.pomodoroBreak; delete state.coachHistory; delete state.habits; delete state.habitLogs;
   const firstWeek=state.settings.firstWeek||'2026-12-28';
@@ -848,5 +878,5 @@
   renderView(activeView);
   saveState();
   setTimeout(checkNotifications,900);
-  if('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('./sw.js').catch(err=>console.warn('SW registration failed',err));
+  if('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('./sw.js?v=3.8',{updateViaCache:'none'}).catch(err=>console.warn('SW registration failed',err));
 })();

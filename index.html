@@ -20,7 +20,7 @@
         <div><div class="brand-name">МОЙ 2027</div><div class="brand-caption">личная система развития</div></div>
       </div>
       <div class="side-label">РАБОЧЕЕ ПРОСТРАНСТВО</div>
-      <nav class="side-nav" id="sideNav">
+      <nav class="side-nav" id="sideNav" tabindex="-1" aria-label="Все разделы приложения">
         <button class="nav-link active" data-view="dashboard"><span class="nav-ico">⌂</span><span>Главная</span></button>
         <button class="nav-link" data-view="goals"><span class="nav-ico">◎</span><span>Мои цели</span><span class="nav-count" id="navGoalsCount">7</span></button>
         <button class="nav-link" data-view="planner"><span class="nav-ico">▦</span><span>Планировщик</span></button>
@@ -67,16 +67,16 @@
       <section class="view" id="view-reviews"></section>
       <section class="view" id="view-analytics"></section>
       <section class="view" id="view-settings"></section>
-      <footer class="app-footer">МОЙ 2027 <span>·</span> Твои цели. Твой темп. Твой результат. · LIFE OS 3.7</footer>
+      <footer class="app-footer">МОЙ 2027 <span>·</span> Твои цели. Твой темп. Твой результат. · LIFE OS 3.8</footer>
     </main>
   </div>
 
-  <nav class="mobile-nav" id="mobileNav">
-    <button class="active" data-view="dashboard"><span>⌂</span><small>Главная</small></button>
-    <button data-view="planner"><span>▦</span><small>План</small></button>
-    <button data-view="finance"><span>₽</span><small>Финансы</small></button>
-    <button data-view="freelance"><span>◫</span><small>Работа</small></button>
-    <button data-view="goals"><span>◎</span><small>Цели</small></button>
+  <nav class="mobile-nav" id="mobileNav" aria-label="Быстрая навигация">
+    <button class="active" type="button" data-view="dashboard"><span>⌂</span><small>Главная</small></button>
+    <button type="button" data-view="planner"><span>▦</span><small>План</small></button>
+    <button type="button" data-view="finance"><span>₽</span><small>Финансы</small></button>
+    <button type="button" data-view="analytics"><span>⌁</span><small>Аналитика</small></button>
+    <button type="button" data-action="open-menu" aria-label="Открыть все разделы"><span>•••</span><small>Ещё</small></button>
   </nav>
 
   <div class="modal-layer" id="modalLayer" aria-hidden="true"><div class="modal-card" id="modalCard" role="dialog" aria-modal="true" aria-labelledby="modalTitle"></div></div>
