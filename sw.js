@@ -1,6 +1,6 @@
-const CACHE_NAME = 'my-2027-life-os-v13';
+const CACHE_NAME = 'my-2027-life-os-v16';
 const APP_FILES = [
-  './', './index.html', './styles.css', './app.js', './manifest.webmanifest',
+  './', './index.html', './styles.css?v=3.10.1', './app.js?v=3.10.1', './manifest.webmanifest',
   './icon-16.png', './icon-32.png', './icon-48.png', './icon-192.png',
   './icon-512.png', './apple-touch-icon.png'
 ];
@@ -17,17 +17,13 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return;
   if (request.mode === 'navigate') {
     event.respondWith(fetch(request).then(response => {
-      const copy = response.clone();
-      caches.open(CACHE_NAME).then(cache => cache.put('./index.html', copy));
+      if (response && response.ok) caches.open(CACHE_NAME).then(cache => cache.put('./index.html', response.clone()));
       return response;
     }).catch(() => caches.match('./index.html')));
     return;
   }
-  event.respondWith(caches.match(request).then(cached => cached || fetch(request).then(response => {
-    if (response && response.ok) {
-      const copy = response.clone();
-      caches.open(CACHE_NAME).then(cache => cache.put(request, copy));
-    }
+  event.respondWith(caches.match(request, {ignoreSearch:true}).then(cached => cached || fetch(request).then(response => {
+    if (response && response.ok) caches.open(CACHE_NAME).then(cache => cache.put(request, response.clone()));
     return response;
   })));
 });

@@ -10,11 +10,12 @@
   <link rel="icon" href="icon-48.png" sizes="48x48" type="image/png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <title>Мой 2027 — личная система развития</title>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=3.10.1">
 </head>
 <body>
   <div class="app-shell">
-    <aside class="sidebar" id="sidebar">
+    <aside class="sidebar" id="sidebar" tabindex="-1">
+      <div class="sidebar-scroll" id="sidebarScroll" aria-label="Прокручиваемое боковое меню">
       <div class="brand">
         <img src="icon-192.png" alt="" class="brand-icon">
         <div><div class="brand-name">МОЙ 2027</div><div class="brand-caption">личная система развития</div></div>
@@ -39,8 +40,9 @@
         <div class="sidebar-year"><span class="pulse-dot"></span><span>Твой год под контролем</span><strong>2027</strong></div>
         <div class="sidebar-note">Маленькие действия каждый день складываются в большой результат.</div>
       </div>
+      </div>
     </aside>
-    <button class="sidebar-backdrop" id="sidebarBackdrop" type="button" aria-label="Закрыть меню" aria-hidden="true"></button>
+    <button class="sidebar-backdrop" id="sidebarBackdrop" type="button" aria-label="Закрыть боковое меню" aria-hidden="true" tabindex="-1"></button>
 
     <main class="main-area">
       <header class="topbar">
@@ -50,6 +52,7 @@
         </div>
         <div class="topbar-actions">
           <span class="save-status" id="saveStatus"><i></i> Сохранено</span>
+          <button class="button button-soft analytics-shortcut" id="analyticsShortcut" data-view="analytics" aria-label="Открыть аналитику">⌁ <span>Аналитика</span></button>
           <button class="button button-soft" id="globalSearchBtn" aria-label="Поиск">⌕ <span>Поиск</span></button>
           <button class="button button-soft" id="quickAddBtn">＋ <span>Добавить</span></button>
           <button class="avatar-button" id="profileButton" aria-label="Профиль">Я</button>
@@ -65,9 +68,9 @@
       <section class="view" id="view-sport"></section>
       <section class="view" id="view-music"></section>
       <section class="view" id="view-reviews"></section>
-      <section class="view" id="view-analytics"></section>
+      <section class="view" id="view-analytics" aria-label="Аналитика"><div class="panel analytics-loading"><strong>Аналитика</strong><p>Загружаем сводку показателей…</p></div></section>
       <section class="view" id="view-settings"></section>
-      <footer class="app-footer">МОЙ 2027 <span>·</span> Твои цели. Твой темп. Твой результат. · LIFE OS 3.8</footer>
+      <footer class="app-footer">МОЙ 2027 <span>·</span> Твои цели. Твой темп. Твой результат. · LIFE OS 3.10.1</footer>
     </main>
   </div>
 
@@ -82,6 +85,6 @@
   <div class="modal-layer" id="modalLayer" aria-hidden="true"><div class="modal-card" id="modalCard" role="dialog" aria-modal="true" aria-labelledby="modalTitle"></div></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <input type="file" id="importFile" accept="application/json,.json" hidden>
-  <script src="app.js" defer></script>
+  <script src="app.js?v=3.10.1" defer></script>
 </body>
 </html>

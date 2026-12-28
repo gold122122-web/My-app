@@ -28,7 +28,7 @@
   const isBetween = (date, start, end) => date >= start && date <= end;
   const safeText = el => (el?.value ?? '').trim();
   const defaultState = () => ({
-    version: 3.7,
+    version: "3.10.1",
     profile: { country: 'Россия', currency: 'RUB', name: '' },
     settings: { apartmentPrice: 7000000, carPrice: 300000, downPaymentPercent: 20, mortgageRate: '', mortgageYears: 20, monthlyEssentials: 0, targetSavings: 100000, openingCash: 0, openingSavings: 0, incomeTargets: [...INCOME_TARGETS], firstWeek: '2026-12-28', dailyCapacityMinutes: 150 },
     funds: { housing: 0, car: 0, emergency: 0, unallocated: 0 },
@@ -210,17 +210,19 @@
   }
   function percent(value,target) { return target>0 ? Math.max(0,Math.min(100,Math.round(value/target*100))) : 0; }
   function setSidebarOpen(force) {
-    const sidebar=$('#sidebar'), backdrop=$('#sidebarBackdrop');
+    const sidebar=$('#sidebar'), scrollArea=$('#sidebarScroll'), backdrop=$('#sidebarBackdrop');
     if(!sidebar) return;
     const open=typeof force==='boolean'?force:!sidebar.classList.contains('open');
     sidebar.classList.toggle('open',open);
     backdrop?.classList.toggle('show',open);
     backdrop?.setAttribute('aria-hidden',String(!open));
+    backdrop?.setAttribute('tabindex',open?'0':'-1');
     document.body.classList.toggle('sidebar-open',open);
     $('#mobileMenu')?.setAttribute('aria-expanded',String(open));
-    if(open && window.matchMedia('(max-width: 740px)').matches){
-      const nav=$('#sideNav');
-      if(nav) nav.scrollTop=Math.min(nav.scrollTop,Math.max(0,nav.scrollHeight-nav.clientHeight));
+    if(open){
+      // Reset the drawer to a usable position and keep scrolling on the drawer itself.
+      if(scrollArea) scrollArea.scrollTop=0;
+      requestAnimationFrame(()=>$('#sideNav button[data-view]')?.focus({preventScroll:true}));
     }
   }
 
@@ -232,7 +234,9 @@
     const title={dashboard:'Главная',goals:'Мои цели',planner:'Планировщик',freelance:'Фриланс',finance:'Финансы',growth:'Книги и гитара',sport:'Спорт',music:'Музыка',reviews:'Сверки и отчёты',analytics:'Аналитика',settings:'Настройки и данные'}[view]||'Мой 2027';
     $('#pageHeading').textContent=title;
     setSidebarOpen(false);
-    renderView(view); window.scrollTo({top:0,behavior:'smooth'});
+    renderView(view);
+    if(view==='analytics') requestAnimationFrame(()=>{ if(activeView==='analytics') renderAnalytics(); });
+    window.scrollTo({top:0,behavior:'smooth'});
   }
   function pageHead(title,subtitle,actions='') { return `<div class="page-head"><div><h1 class="page-title">${title}</h1><p class="page-subtitle">${subtitle}</p></div><div class="page-actions">${actions}</div></div>`; }
   function metric(label,value,caption,icon) { return `<div class="panel metric-card"><div class="metric-label">${label}</div><div class="metric-value">${value}</div><div class="metric-caption">${caption||''}</div><div class="metric-icon">${icon||'✦'}</div></div>`; }
@@ -540,11 +544,11 @@
       <div class="grid grid-2"><section class="panel"><div class="panel-head"><div><h3 class="panel-title">Твои исходные параметры</h3><p class="panel-note">План настроен под Россию и рубли</p></div><span class="tag green">RUB · Россия</span></div><form id="settingsForm"><div class="field-grid"><div class="field"><label>Имя (необязательно)</label><input name="name" value="${esc(state.profile.name)}" placeholder="Как к тебе обращаться"></div><div class="field"><label>Страна</label><input value="Россия" disabled></div><div class="field"><label>Стоимость квартиры, ₽</label><input name="apartmentPrice" type="number" min="0" value="${number(state.settings.apartmentPrice)}"></div><div class="field"><label>Первоначальный взнос, %</label><input name="downPaymentPercent" type="number" min="0" max="100" value="${number(state.settings.downPaymentPercent)}"></div><div class="field"><label>Стоимость автомобиля, ₽</label><input name="carPrice" type="number" min="0" value="${number(state.settings.carPrice)}"></div><div class="field"><label>Цель накоплений на 2027, ₽</label><input name="targetSavings" type="number" min="0" value="${number(state.settings.targetSavings)}"><div class="field-hint">100 000 ₽ — предварительный ориентир, его можно пересмотреть после первых месяцев учёта.</div></div><div class="field"><label>Обязательные расходы в месяц, ₽</label><input name="monthlyEssentials" type="number" min="0" value="${number(state.settings.monthlyEssentials)}"></div><div class="field"><label>Плановая ставка ипотеки, %</label><input name="mortgageRate" type="number" min="0" step="0.1" value="${esc(state.settings.mortgageRate)}" placeholder="Укажи ставку банка"></div><div class="field"><label>Срок ипотеки, лет</label><input name="mortgageYears" type="number" min="1" max="40" value="${number(state.settings.mortgageYears)}"></div><div class="field"><label>Стартовый свободный остаток, ₽</label><input name="openingCash" type="number" min="0" value="${number(state.settings.openingCash)}"></div><div class="field"><label>Стартовые накопления (общие), ₽</label><input name="openingSavings" type="number" min="0" value="${number(state.settings.openingSavings)}"></div></div><div class="btn-row"><button class="button button-primary" type="submit">Сохранить параметры</button></div></form><p class="muted tiny">20% первоначального взноса — редактируемый расчётный сценарий, а не гарантия одобрения банка.</p></section>
       <div class="stack"><section class="panel"><h3 class="panel-title">Месячные цели по доходу</h3><p class="panel-note">Плановые ориентиры из стартового плана. Можно менять.</p><form id="incomeTargetsForm"><div class="field-grid">${MONTHS.map((m,i)=>`<div class="field"><label>${m}, ₽</label><input name="target-${i}" type="number" min="0" step="1000" value="${number(state.settings.incomeTargets[i]||0)}"></div>`).join('')}</div><div class="btn-row"><button class="button button-primary" type="submit">Сохранить цели по доходу</button></div></form></section>
       <section class="panel"><h3 class="panel-title">Данные приложения</h3><div class="setting-row"><div><div class="setting-title">Экспортировать все данные</div><div class="setting-desc">Скачает JSON-файл с задачами, заказами, финансами и журналами.</div></div><button class="button button-soft button-small" data-action="export">Экспорт</button></div><div class="setting-row"><div><div class="setting-title">Восстановить резервную копию</div><div class="setting-desc">Импортирует ранее сохранённый JSON-файл.</div></div><button class="button button-soft button-small" data-action="import">Импорт</button></div><div class="setting-row"><div><div class="setting-title">Удалить все данные</div><div class="setting-desc">Сбросит локальный прогресс на этом устройстве.</div></div><button class="button button-danger button-small" data-action="reset">Сброс</button></div></section>
-      <section class="panel"><h3 class="panel-title">О приложении</h3><p class="muted tiny">Мой 2027 · LIFE OS 3.6. Данные хранятся локально в браузере на этом устройстве. Используй экспорт резервной копии для переноса на другое устройство.</p><div class="flex"><span class="tag green">PWA</span><span class="tag">Офлайн-кэш</span><span class="tag">Локальное хранение</span></div></section></div></div>`;
+      <section class="panel"><h3 class="panel-title">О приложении</h3><p class="muted tiny">Мой 2027 · LIFE OS 3.10.1. Данные хранятся локально в браузере на этом устройстве. Используй экспорт резервной копии для переноса на другое устройство.</p><div class="flex"><span class="tag green">PWA</span><span class="tag">Офлайн-кэш</span><span class="tag">Локальное хранение</span></div></section></div></div>`;
     $('#settingsForm')?.addEventListener('submit',e=>{e.preventDefault();const fd=new FormData(e.currentTarget);state.profile.name=String(fd.get('name')||'').trim();['apartmentPrice','downPaymentPercent','carPrice','targetSavings','monthlyEssentials','mortgageYears','openingCash','openingSavings'].forEach(k=>state.settings[k]=Math.max(0,number(fd.get(k))));state.settings.downPaymentPercent=Math.min(100,state.settings.downPaymentPercent);state.settings.mortgageRate=String(fd.get('mortgageRate')||'').trim();saveState();toast('Параметры сохранены');renderSettings();});
     $('#incomeTargetsForm')?.addEventListener('submit',e=>{e.preventDefault();const fd=new FormData(e.currentTarget);state.settings.incomeTargets=MONTHS.map((_,i)=>Math.max(0,number(fd.get(`target-${i}`))));saveState();toast('План доходов обновлён');renderSettings();});
   }
-  // ===== LIFE OS 3.6: финансы, CRM и исправления =====
+  // ===== LIFE OS 3.10.1: финансы, CRM и исправления =====
   function dateInWeek(date, key){const end=dateKey(addDays(fromKey(key),6));return date>=key&&date<=end;}
   function clientName(id){return state.clients.find(c=>c.id===id)?.name||'';}
   function getXP(){return state.tasks.filter(t=>t.done).length*10+state.workouts.length*20+state.books.filter(b=>b.status==='completed').length*100+state.guitarSessions.length*10+state.tracks.filter(t=>t.status==='released').length*150+state.projects.filter(p=>p.status==='done').length*50;}
@@ -562,15 +566,97 @@
     ['week-75','Сильная неделя','Выполнить 75% задач выбранной недели',weekTasksSummary(activeWeek).pct>=75]
   ];}
   function renderAnalytics(){
-    const year=getFinanceChartYear(),series=financeMonthSeries(year),months=MONTHS.map((m,i)=>({name:MONTH_SHORT[i],income:series[i].income,expense:series[i].expense})),max=Math.max(1000,...months.map(x=>Math.max(x.income,x.expense))),f=financeTotals(),done=state.tasks.filter(t=>t.done).length,total=state.tasks.length,lv=getLevel(),ach=getAchievements(),unlocked=ach.filter(x=>x[3]);
-    const serviceTotals={};state.projects.forEach(p=>{const k=p.service||'Не указано';serviceTotals[k]=(serviceTotals[k]||0)+number(p.budget)});
-    const avg=state.projects.filter(p=>number(p.budget)>0);const avgCheck=avg.length?avg.reduce((s,p)=>s+number(p.budget),0)/avg.length:0;
-    $('#view-analytics').innerHTML=pageHead('Аналитика','Фактическая динамика по доходам, задачам, обучению и достижениям.',`<button class="button button-soft" data-action="export-csv">↓ Экспорт CSV</button>`)+
-      `<div class="grid grid-4" style="margin-bottom:14px">${metric('ЧИСТЫЙ БАЛАНС',money(f.net),'Свободные деньги + накопления','₽')}${metric('ЗАДАЧИ',`${done}/${total}`,`${percent(done,total)}% выполнено`,'✓')}${metric('XP И УРОВЕНЬ',`${lv.xp} XP`,`Уровень ${lv.level}`,'✧')}${metric('ДОСТИЖЕНИЯ',`${unlocked.length}/${ach.length}`,'Открытые награды','🏆')}</div>
-      <div class="grid layout-main-side"><section class="panel"><div class="panel-head"><div><h3 class="panel-title">Доходы и расходы по месяцам</h3><p class="panel-note">${year} год · суммы по записанным операциям</p></div></div><div class="analytics-bars">${months.map(m=>`<div class="analytics-month"><div class="analytics-bars-inner"><span class="analytics-income" style="height:${Math.max(2,m.income/max*100)}%" title="Доход ${money(m.income)}"></span><span class="analytics-expense" style="height:${Math.max(2,m.expense/max*100)}%" title="Расход ${money(m.expense)}"></span></div><small>${m.name}</small></div>`).join('')}</div><div class="legend-row"><span><i class="legend-income"></i> Доход</span><span><i class="legend-expense"></i> Расход</span></div></section>
-      <section class="panel"><h3 class="panel-title">Фриланс: эффективность</h3><div class="list-row"><span class="muted small">Клиенты</span><strong>${state.clients.length}</strong></div><div class="list-row"><span class="muted small">Проекты всего</span><strong>${state.projects.length}</strong></div><div class="list-row"><span class="muted small">Завершено</span><strong>${state.projects.filter(p=>p.status==='done').length}</strong></div><div class="list-row"><span class="muted small">Средний бюджет заказа</span><strong>${money(avgCheck)}</strong></div><div class="list-row"><span class="muted small">Учтённое время по заказам</span><strong>${(state.timeEntries.reduce((s,x)=>s+number(x.minutes),0)/60).toFixed(1)} ч</strong></div></section></div>
-      <div class="grid grid-2" style="margin-top:14px"><section class="panel"><h3 class="panel-title">Доход по услугам</h3>${Object.entries(serviceTotals).map(([k,v])=>`<div class="list-row"><span class="small">${esc(k)}</span><strong>${money(v)}</strong></div>`).join('')||'<div class="empty">Добавь услуги в карточки проектов, чтобы увидеть распределение.</div>'}</section><section class="panel"><h3 class="panel-title">Личные показатели</h3><div class="list-row"><span class="small muted">Книг прочитано</span><strong>${state.books.filter(b=>b.status==='completed').length}/30</strong></div><div class="list-row"><span class="small muted">Занятий на гитаре</span><strong>${state.guitarSessions.length}</strong></div><div class="list-row"><span class="small muted">Тренировок</span><strong>${state.workouts.length}</strong></div><div class="list-row"><span class="small muted">Выпущенных треков</span><strong>${countReleasedTracks()}/3</strong></div></section></div>
-      <section class="panel" style="margin-top:14px"><div class="panel-head"><div><h3 class="panel-title">Достижения</h3><p class="panel-note">Открывай награды за реальные результаты</p></div><span class="tag green">${unlocked.length} открыто</span></div><div class="achievement-grid">${ach.map(a=>`<div class="achievement ${a[3]?'unlocked':''}"><span>${a[3]?'🏆':'◇'}</span><strong>${esc(a[1])}</strong><small>${esc(a[2])}</small></div>`).join('')}</div></section>`;
+    const el=$('#view-analytics');
+    if(!el) return;
+    try {
+      const years=financeYears();
+      const year=years.includes(Number(financeChartYear))?Number(financeChartYear):getFinanceChartYear();
+      financeChartYear=year;
+      const series=financeMonthSeries(year);
+      const yearTx=state.transactions.filter(t=>String(t.date||'').slice(0,4)===String(year));
+      const income=yearTx.filter(t=>t.type==='income').reduce((s,t)=>s+number(t.amount),0);
+      const expenses=yearTx.filter(t=>t.type==='expense').reduce((s,t)=>s+number(t.amount),0);
+      const saved=yearTx.filter(t=>t.type==='save').reduce((s,t)=>s+number(t.amount),0);
+      const withdrawn=yearTx.filter(t=>t.type==='withdraw').reduce((s,t)=>s+number(t.amount),0);
+      const net=income-expenses;
+      const yearTasks=state.tasks.filter(t=>String(t.date||'').slice(0,4)===String(year));
+      const done=yearTasks.filter(t=>t.done).length;
+      const total=yearTasks.length;
+      const taskPct=percent(done,total);
+      const lv=getLevel(),ach=getAchievements(),unlocked=ach.filter(x=>x[3]);
+      const booksDone=state.books.filter(b=>b.status==='completed').length;
+      const workoutsYear=state.workouts.filter(w=>String(w.date||'').slice(0,4)===String(year)).length;
+      const guitarYear=state.guitarSessions.filter(x=>String(x.date||'').slice(0,4)===String(year));
+      const guitarMinutes=guitarYear.reduce((sum,x)=>sum+number(x.minutes),0);
+      const releasedYear=state.tracks.filter(t=>t.status==='released'&&String(t.releaseDate||'').slice(0,4)===String(year)).length;
+      const clientCount=state.clients.length;
+      const projectCount=state.projects.length;
+      const completedProjects=state.projects.filter(p=>p.status==='done').length;
+      const avgProjects=state.projects.filter(p=>number(p.budget)>0);
+      const avgCheck=avgProjects.length?avgProjects.reduce((sum,p)=>sum+number(p.budget),0)/avgProjects.length:0;
+      const hoursLogged=state.timeEntries.filter(x=>String(x.date||'').slice(0,4)===String(year)).reduce((sum,x)=>sum+number(x.minutes),0)/60;
+      const serviceTotals={};
+      state.projects.forEach(p=>{const key=p.service||'Не указано';serviceTotals[key]=(serviceTotals[key]||0)+number(p.budget);});
+      const services=Object.entries(serviceTotals).sort((a,b)=>b[1]-a[1]).slice(0,5);
+      const maxMonth=Math.max(1,...series.map(m=>Math.max(m.income,m.expense)));
+      const hasOps=yearTx.length>0;
+      const monthRows=series.map((m,i)=>{
+        const incomeWidth=m.income?Math.max(2,m.income/maxMonth*100):0;
+        const expenseWidth=m.expense?Math.max(2,m.expense/maxMonth*100):0;
+        const netMonth=m.income-m.expense;
+        return `<div class="analytics-month-row">
+          <div class="analytics-month-label">${MONTH_SHORT[i]}</div>
+          <div class="analytics-month-tracks">
+            <div class="analytics-track" aria-label="Доходы ${money(m.income)}"><span class="analytics-track-income" style="width:${incomeWidth}%"></span></div>
+            <div class="analytics-track" aria-label="Расходы ${money(m.expense)}"><span class="analytics-track-expense" style="width:${expenseWidth}%"></span></div>
+          </div>
+          <div class="analytics-month-total ${netMonth>=0?'positive':'negative'}">${netMonth>0?'+':''}${compactMoney(netMonth)}</div>
+        </div>`;
+      }).join('');
+      const goals=goalMetrics();
+      const goalCards=goals.map(g=>{
+        const p=percent(g.value,g.target);
+        return `<div class="analytics-goal-row"><div class="analytics-goal-top"><strong>${esc(g.name)}</strong><span>${p}%</span></div><div class="progress ${g.color||''}"><span style="width:${p}%"></span></div><small>${esc(g.display)}</small></div>`;
+      }).join('');
+      const yearOptions=years.map(y=>`<option value="${y}" ${y===year?'selected':''}>${y}</option>`).join('');
+      el.innerHTML=pageHead('Аналитика','Понятная сводка прогресса, денег и личных результатов.',
+        `<label class="analytics-year-label">Год <select id="analyticsYear" aria-label="Выбрать год">${yearOptions}</select></label><button class="button button-soft" data-action="export-csv">↓ Экспорт</button>`)+
+        `<div class="analytics-kpis">
+          <section class="panel analytics-kpi"><span>Доходы за ${year}</span><strong class="positive">${money(income)}</strong><small>${yearTx.filter(t=>t.type==='income').length} операций</small></section>
+          <section class="panel analytics-kpi"><span>Расходы за ${year}</span><strong class="negative">${money(expenses)}</strong><small>${yearTx.filter(t=>t.type==='expense').length} операций</small></section>
+          <section class="panel analytics-kpi"><span>Чистый поток</span><strong class="${net>=0?'positive':'negative'}">${net>0?'+':''}${money(net)}</strong><small>Доходы минус расходы</small></section>
+          <section class="panel analytics-kpi"><span>Выполнение задач</span><strong>${taskPct}%</strong><small>${done} из ${total} задач</small><div class="progress"><span style="width:${taskPct}%"></span></div></section>
+        </div>
+        <div class="analytics-layout">
+          <section class="panel analytics-cashflow-panel">
+            <div class="analytics-section-head"><div><h2 class="panel-title">Денежный поток</h2><p class="panel-note">Помесячное сравнение доходов и расходов</p></div><span class="tag">${yearTx.length} операций</span></div>
+            <div class="analytics-legend"><span><i class="analytics-dot income"></i>Доходы</span><span><i class="analytics-dot expense"></i>Расходы</span><span class="analytics-net-note">Итог месяца — справа</span></div>
+            ${hasOps?`<div class="analytics-month-list">${monthRows}</div>`:`<div class="analytics-empty"><div class="analytics-empty-icon">₽</div><strong>Пока нет операций за ${year} год</strong><span>Добавь доход или расход в разделе «Финансы» — здесь появится динамика по месяцам.</span><button class="button button-primary" data-nav="finance">Открыть финансы</button></div>`}
+            <div class="analytics-cashflow-totals"><div><span>Пополнено в накопления</span><strong>${money(saved)}</strong></div><div><span>Снято из накоплений</span><strong>${money(withdrawn)}</strong></div></div>
+          </section>
+          <section class="panel analytics-freelance-panel">
+            <div class="analytics-section-head"><div><h2 class="panel-title">Фриланс</h2><p class="panel-note">Клиенты и проекты</p></div><button class="text-action" data-nav="freelance">Открыть →</button></div>
+            <div class="analytics-stat-list"><div><span>Клиенты</span><strong>${clientCount}</strong></div><div><span>Всего проектов</span><strong>${projectCount}</strong></div><div><span>Завершено проектов</span><strong>${completedProjects}</strong></div><div><span>Средний бюджет заказа</span><strong>${money(avgCheck)}</strong></div><div><span>Учтено рабочего времени</span><strong>${hoursLogged.toFixed(1)} ч</strong></div></div>
+          </section>
+        </div>
+        <div class="analytics-detail-grid">
+          <section class="panel"><div class="analytics-section-head"><div><h2 class="panel-title">Личное развитие</h2><p class="panel-note">Результаты за выбранный год и общий прогресс</p></div></div>
+            <div class="analytics-stat-list"><div><span>Прочитано книг</span><strong>${booksDone} / 30</strong></div><div><span>Занятий на гитаре в ${year}</span><strong>${guitarYear.length}</strong></div><div><span>Время занятий на гитаре</span><strong>${Math.round(guitarMinutes/60*10)/10} ч</strong></div><div><span>Тренировок в ${year}</span><strong>${workoutsYear}</strong></div><div><span>Выпущенных треков в ${year}</span><strong>${releasedYear}</strong></div></div>
+          </section>
+          <section class="panel"><div class="analytics-section-head"><div><h2 class="panel-title">Цели года</h2><p class="panel-note">Прогресс по всем направлениям</p></div><button class="text-action" data-nav="goals">Все цели →</button></div><div class="analytics-goals-list">${goalCards||'<div class="empty">Добавь цель, чтобы увидеть прогресс.</div>'}</div></section>
+        </div>
+        <div class="analytics-detail-grid">
+          <section class="panel"><div class="analytics-section-head"><div><h2 class="panel-title">Доход по услугам</h2><p class="panel-note">Плановые бюджеты по проектам</p></div></div>${services.length?`<div class="analytics-service-list">${services.map(([name,value])=>`<div><span>${esc(name)}</span><strong>${money(value)}</strong></div>`).join('')}</div>`:'<div class="analytics-empty compact"><span>Добавь услугу в карточку проекта — здесь появится распределение.</span></div>'}</section>
+          <section class="panel"><div class="analytics-section-head"><div><h2 class="panel-title">Уровень и достижения</h2><p class="panel-note">Опыт за выполненные действия</p></div><span class="tag green">Уровень ${lv.level}</span></div>
+            <div class="analytics-level"><strong>${lv.xp} XP</strong><span>Ещё ${lv.next} XP до следующего уровня</span></div><div class="progress"><span style="width:${lv.within/300*100}%"></span></div><div class="analytics-achievement-summary">Открыто ${unlocked.length} из ${ach.length} достижений</div><div class="achievement-grid">${ach.map(a=>`<div class="achievement ${a[3]?'unlocked':''}"><span>${a[3]?'🏆':'◇'}</span><strong>${esc(a[1])}</strong><small>${esc(a[2])}</small></div>`).join('')}</div>
+          </section>
+        </div>`;
+      $('#analyticsYear')?.addEventListener('change',e=>{financeChartYear=Number(e.target.value)||2027;renderAnalytics();});
+    } catch (error) {
+      console.error('Ошибка отображения аналитики:',error);
+      el.innerHTML=pageHead('Аналитика','Не удалось построить сводку. Данные не удалены.')+
+        `<section class="panel analytics-error"><strong>Не удалось отобразить аналитику</strong><p>Попробуй открыть раздел ещё раз. Твои записи сохранены.</p><button class="button button-primary" data-action="refresh-analytics">Повторить</button></section>`;
+    }
   }
   function renderCRMExtras(){
     const el=$('#view-freelance');if(!el)return;
@@ -622,15 +708,21 @@
   }
   async function enableNotifications(){if(!('Notification'in window))return toast('Браузер не поддерживает уведомления');const permission=await Notification.requestPermission();if(permission!=='granted')return toast('Разрешение на уведомления не выдано');toast('Уведомления разрешены');checkNotifications();}
   function checkNotifications(){if(!('Notification'in window)||Notification.permission!=='granted')return;const today=dateKey(new Date()),key='my2027_notified_'+today;if(localStorage.getItem(key))return;const due=state.tasks.filter(t=>t.date===today&&!t.done).length;if(due){new Notification('Мой 2027',{body:`На сегодня запланировано ${due} незавершённых задач.`});localStorage.setItem(key,'1');}}
-  // ===== END LIFE OS 3.6 =====
+  // ===== END LIFE OS 3.10.1 =====
 
   function renderView(view) {
     const fn={dashboard:renderDashboard,goals:renderGoals,planner:renderPlanner,freelance:renderFreelance,finance:renderFinance,growth:renderGrowth,sport:renderSport,music:renderMusic,reviews:renderReviews,settings:renderSettings,analytics:renderAnalytics}[view];
-    if(fn) fn();
-    if(view==='dashboard')renderDashboardExtras();
-    if(view==='planner')renderPlannerExtras();
-    if(view==='goals')renderCustomGoalsExtras();
-    if(view==='freelance')renderCRMExtras();
+    try {
+      if(fn) fn();
+      if(view==='dashboard')renderDashboardExtras();
+      if(view==='planner')renderPlannerExtras();
+      if(view==='goals')renderCustomGoalsExtras();
+      if(view==='freelance')renderCRMExtras();
+    } catch(error) {
+      console.error(`Ошибка раздела ${view}:`,error);
+      const target=$(`#view-${view}`);
+      if(target) target.innerHTML=`<section class="panel analytics-error"><strong>Не удалось открыть этот раздел</strong><p>Обнови страницу. Сохранённые данные не затронуты.</p><button class="button button-primary" data-action="retry-view" data-view-retry="${esc(view)}">Повторить</button></section>`;
+    }
   }
 
   function field(label,name,value='',type='text',opts={}) {
@@ -755,6 +847,8 @@
   function action(el) {
     const a=el.dataset.action,id=el.dataset.id;
     if(a==='open-menu'){setSidebarOpen(true);return;}
+    if(a==='refresh-analytics'){renderAnalytics();return;}
+    if(a==='retry-view'){renderView(el.dataset.viewRetry||activeView);return;}
     if(a==='finance-tab'){const tab=el.dataset.tab;if(['overview','operations','savings','mortgage','budget'].includes(tab)){financeTab=tab;renderFinance();}return;}
     if(a==='confirm-delete-workout')return removeWorkout(id);
     if(a==='add-portfolio')return openExtendedModal('portfolio');
@@ -837,7 +931,7 @@
   $('#globalSearchBtn')?.addEventListener('click',openGlobalSearch);
   $('#profileButton').addEventListener('click',()=>setView('settings'));
   $('#mobileMenu').addEventListener('click',()=>setSidebarOpen());
-  $('#sidebarBackdrop')?.addEventListener('click',()=>setSidebarOpen(false));
+  $('#sidebarBackdrop')?.addEventListener('click',e=>{if(e.target===$('#sidebarBackdrop'))setSidebarOpen(false);});
   $('#modalLayer').addEventListener('click',e=>{if(e.target===$('#modalLayer'))closeModal();});
   $('#importFile').addEventListener('change',e=>{const file=e.target.files?.[0];if(file)importData(file);e.target.value='';});
   document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();setSidebarOpen(false);}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openGlobalSearch();}});
@@ -878,5 +972,5 @@
   renderView(activeView);
   saveState();
   setTimeout(checkNotifications,900);
-  if('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('./sw.js?v=3.8',{updateViaCache:'none'}).catch(err=>console.warn('SW registration failed',err));
+  if('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('./sw.js?v=3.10.1',{updateViaCache:'none'}).catch(err=>console.warn('SW registration failed',err));
 })();
